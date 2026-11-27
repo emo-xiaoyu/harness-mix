@@ -30,11 +30,51 @@ export function parseCollabPayload(text: string): CollabCardPayload | null {
   if (!text || (!text.includes("child_thread_id") && !text.includes("task_id") && !text.includes("Agent 协作"))) {
     return null;
   }
-  const match = /\{[\s\S]*?"task_id"[\s\S]*?\}/.exec(text);
-  if (!match) return null;
+  const start = text.lastIndexOf("{", text.indexOf('"task_id"'));
+  if (start < 0) return null;
+  // 括号配平提取（尊重字符串字面量）：内嵌 JSON 可能携带嵌套对象（workspace），
+  // 旧的懒匹配正则在首个 `}` 截断导致嵌套负载永远解析失败
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let end = -1;
+  for (let index = start; index < text.length; index += 1) {
+    const ch = text[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) { end = index + 1; break; }
+    }
+  }
+  if (end < 0) return null;
   try {
-    const parsed = JSON.parse(match[0]);
-    if (parsed && (parsed.task_id || parsed.child_thread_id)) return parsed as CollabCardPayload;
+    const raw = JSON.parse(text.slice(start, end)) as Record<string, unknown>;
+    if (!raw || typeof raw !== "object" || !(raw.task_id || raw.child_thread_id)) return null;
+    // 转录内嵌 JSON 是不可信内容（任何被模型读取/回显的文本都能注入）：
+    // 只保留已知字段、必须为 string、长度封顶，杜绝类型混淆与超长负载
+    const payload: CollabCardPayload = {};
+    for (const key of ["task_id", "parent_thread_id", "child_thread_id", "agent_type", "status", "display_status", "task", "result", "digest", "branch"] as const) {
+      const value = raw[key];
+      if (typeof value === "string") payload[key] = value.slice(0, 2000);
+    }
+    if (typeof raw.diff === "string") payload.diff = raw.diff.slice(0, 200_000);
+    if (raw.workspace && typeof raw.workspace === "object") {
+      const ws = raw.workspace as Record<string, unknown>;
+      payload.workspace = {
+        mode: typeof ws.mode === "string" ? ws.mode.slice(0, 64) : "",
+        ...(typeof ws.cwd === "string" ? { cwd: ws.cwd.slice(0, 1024) } : {}),
+        ...(typeof ws.branch === "string" ? { branch: ws.branch.slice(0, 256) } : {}),
+      };
+    }
+    if (typeof raw.applied === "boolean") payload.applied = raw.applied;
+    return payload;
   } catch {}
   return null;
 }
@@ -116,7 +156,13 @@ export function installCollabCards(options: CollabCardOptions = {}) {
     jumpBtn.type = "button";
     jumpBtn.className = "harness-mix-collab-jump";
     jumpBtn.style.cssText = "display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:6px;border:1px solid #8884;background:#8881;color:inherit;font:inherit;cursor:pointer;font-size:12px";
-    jumpBtn.innerHTML = `↗ 查看 <b>@${agent}</b> 会话`;
+    // agent 来自转录内嵌 JSON（不可信内容），绝不能进 innerHTML —— 用 textContent 构建
+    const jumpLabel = document.createElement("span");
+    jumpLabel.append("↗ 查看 ");
+    const jumpAgent = document.createElement("b");
+    jumpAgent.textContent = `@${agent}`;
+    jumpLabel.append(jumpAgent, " 会话");
+    jumpBtn.append(jumpLabel);
     jumpBtn.title = `切换定位至子任务会话 (${childId})`;
     jumpBtn.addEventListener("click", async (clickEvent) => {
       clickEvent.preventDefault();
@@ -159,7 +205,11 @@ export function installCollabCards(options: CollabCardOptions = {}) {
           const review = await options.reviewWorkspace(payload.child_thread_id);
           diffContainer.innerHTML = formatDiffHtml(review.patch);
         } catch (err) {
-          diffContainer.innerHTML = `<div style="padding:8px;color:#ef4444;font-size:12px">加载 Diff 失败: ${errorMessage(err)}</div>`;
+          // 错误消息可能携带服务端/CLI 回显，textContent 注入而非 innerHTML
+          const failNote = document.createElement("div");
+          failNote.style.cssText = "padding:8px;color:#ef4444;font-size:12px";
+          failNote.textContent = `加载 Diff 失败: ${errorMessage(err)}`;
+          diffContainer.replaceChildren(failNote);
         }
       }
       diffContainer.style.display = isHidden ? "block" : "none";
@@ -233,7 +283,15 @@ export function installCollabCards(options: CollabCardOptions = {}) {
     }
   };
 
-  const observer = new MutationObserver(() => scan());
+  // 流式转录期间 DOM 每批变更都全量 querySelectorAll + 读 textContent，整体 O(n²)；
+  // 150ms 去抖合并突发变更（与 renderer-team-cards 的防抖节奏一致）
+  let scanTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleScan = () => {
+    if (scanTimer || disposed) return;
+    scanTimer = setTimeout(() => { scanTimer = null; scan(); }, 150);
+  };
+
+  const observer = new MutationObserver(scheduleScan);
   observer.observe(document.body || document.documentElement, {
     childList: true,
     subtree: true,
@@ -244,6 +302,7 @@ export function installCollabCards(options: CollabCardOptions = {}) {
     scan,
     dispose() {
       disposed = true;
+      if (scanTimer) { clearTimeout(scanTimer); scanTimer = null; }
       observer.disconnect();
       document.querySelectorAll(".harness-mix-collab-actions").forEach((node) => node.remove());
     },

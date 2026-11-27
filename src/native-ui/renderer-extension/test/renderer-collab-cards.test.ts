@@ -24,6 +24,35 @@ describe("renderer-collab-cards", () => {
     expect(parsed?.agent_type).toBe("pi");
   });
 
+  it("sanitizes untrusted payload fields", () => {
+    // 转录内嵌 JSON 可被任意被模型读取的内容注入：非 string 字段一律丢弃、长度封顶
+    const hostile = JSON.stringify({
+      task_id: "t1",
+      agent_type: { evil: "<img src=x onerror=alert(1)>" },
+      status: 42,
+      child_thread_id: "c1",
+      workspace: { mode: "worktree", cwd: 123 },
+      applied: "yes",
+    });
+    const parsed = parseCollabPayload(`前缀 ${hostile} 后缀`);
+    expect(parsed?.agent_type).toBeUndefined();
+    expect(parsed?.status).toBeUndefined();
+    expect(parsed?.child_thread_id).toBe("c1");
+    expect(parsed?.workspace?.mode).toBe("worktree");
+    expect(parsed?.workspace?.cwd).toBeUndefined();
+    expect(parsed?.applied).toBeUndefined();
+  });
+
+  it("extracts nested payloads via balanced braces", () => {
+    const nested = JSON.stringify({
+      task_id: "t2",
+      child_thread_id: "c2",
+      workspace: { mode: "worktree", branch: "codex/collab-x" },
+    });
+    const parsed = parseCollabPayload(`输出 ${nested} 完成`);
+    expect(parsed?.workspace?.branch).toBe("codex/collab-x");
+  });
+
   it("formats diff HTML with color coding", () => {
     expect(formatDiffHtml("")).toContain("暂无文件改动");
 
