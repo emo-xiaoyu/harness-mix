@@ -200,19 +200,19 @@
     "esbuild": "0.28.1",
     "lucide": "1.28.0",
     "typescript": "6.0.3",
-    "vitest": "4.1.10"
+    "vitest": "^4.1.12"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.300",
     "@deepseek-ai/dsh": "0.2.0-rc.2",
-    "zod": "4.4.3"
+    "zod": "^4.6.7"
   },
   "optionalDependencies": {
-    "@harness-mix/native-win32-x64": "0.4.2",
-    "@harness-mix/native-win32-arm64": "0.4.2",
-    "@harness-mix/native-darwin-x64": "0.4.2",
     "@harness-mix/native-darwin-arm64": "0.4.2",
+    "@harness-mix/native-darwin-x64": "0.4.2",
+    "@harness-mix/native-linux-arm64": "0.4.2",
     "@harness-mix/native-linux-x64": "0.4.2",
-    "@harness-mix/native-linux-arm64": "0.4.2"
+    "@harness-mix/native-win32-arm64": "0.4.2",
+    "@harness-mix/native-win32-x64": "0.4.2"
   }
 }
