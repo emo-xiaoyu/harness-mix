@@ -220,7 +220,9 @@ async function launch(args = []) {
     await new Promise((resolve, reject) => { desktop.once('spawn', resolve); desktop.once('error', reject); });
     pid = desktop.pid;
   }
-  console.log(`[Harness Mix] Desktop PID ${pid}, CDP ${port}`);
+  // 不把 CDP 端口写进终端日志：本机其他会话的低权限进程可读终端缓冲，端口 +
+  // 无鉴权 DevTools 端点 = 渲染进程完全接管。controller 侧有 loopback 白名单兜底。
+  console.log(`[Harness Mix] Desktop PID ${pid} started; CDP endpoint bound to loopback only.`);
   // Controller 日志落文件而非继承 launcher 的 stdio：launcher 刻意不驻留（见下），
   // 一旦其管道关闭，controller 任何 console 输出都会 EPIPE 崩溃 —— 恢复失败的
   // console.error 恰好是最常触发的写入口。文件日志同时保留了诊断能力。

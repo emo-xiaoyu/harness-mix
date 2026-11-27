@@ -362,6 +362,19 @@ function isLoopbackTarget(targetUrl) {
   }
 }
 
+// 精灵图下载源白名单：install 的 spritesheetUrl 直接来自协议调用方，community()
+// 又会把第三方 API 响应的 URL 原样透传——不设白名单时 host 进程可被诱导向任意
+// 内网/本机地址发起 GET（SSRF 探测/打内网管理接口）。只放行官方社区站 https 资源；
+// 测试与本地 mock 经 HARNESS_MIX_PETS_API_OVERRIDE_URLS 显式放开。
+const SPRITESHEET_URL_PATTERN = /^https:\/\/codex-pets\.net\/assets\/pets\//i;
+
+function isAllowedSpritesheetUrl(url, env = process.env) {
+  const value = String(url || '');
+  if (!value) return false;
+  if (env.HARNESS_MIX_PETS_API_OVERRIDE_URLS === '1') return /^https?:\/\//i.test(value);
+  return SPRITESHEET_URL_PATTERN.test(value);
+}
+
 // 解析 `reg query "HKCU\...\Internet Settings"` 的输出，返回 https 请求可用的代理 URL；
 // 支持三种 ProxyServer 形态：裸 host:port、带 scheme、以及 http=..;https=.. 的分协议写法。
 // 只认手动代理（ProxyEnable=1 + ProxyServer）；PAC/自动检测没有进程内可用的求值方式，按无代理处理。
@@ -750,7 +763,9 @@ function createPetMarket({ env = process.env } = {}) {
         const res = await fetchWithProxy(apiUrl, { signal: AbortSignal.timeout(8000) }, env);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = await res.json();
-        const pets = (json.pets || []).map(p => ({
+        // 第三方 API 响应里的 URL 原样透传给渲染层、最终回流 install 下载——
+        // 先过白名单过滤,防被劫持/重定向的 API 把 host 引向任意内网地址
+        const pets = (json.pets || []).filter(p => isAllowedSpritesheetUrl(p.spritesheetUrl, env)).map(p => ({
           id: p.id,
           displayName: p.displayName || p.id,
           description: p.description || '',
@@ -821,6 +836,10 @@ function createPetMarket({ env = process.env } = {}) {
 
         const curated = CURATED_COMMUNITY_PETS.find(p => p.id === id);
         const targetUrl = spritesheetUrl || curated?.spritesheetUrl;
+        // 下载源白名单：调用方可控的 URL 绝不能直发任意地址（SSRF 防线，见上方说明）
+        if (targetUrl && !isAllowedSpritesheetUrl(targetUrl, env)) {
+          throw new Error(`Spritesheet URL is not allowed: ${String(targetUrl).slice(0, 200)}`);
+        }
         // 先构造并校验 pet.json 元数据，字段不合法直接拒绝，不产生任何文件
         const metadata = validatePetMetadata({
           id,
@@ -957,6 +976,7 @@ module.exports = {
   validatePetMetadata,
   parseWindowsProxySettings,
   isLoopbackTarget,
+  isAllowedSpritesheetUrl,
   downloadSpritesheet,
   CURATED_COMMUNITY_PETS,
   PET_ID_PATTERN,

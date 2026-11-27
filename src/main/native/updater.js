@@ -203,12 +203,23 @@ function npmCommand() {
   return process.platform === 'win32' ? 'npm.cmd' : 'npm';
 }
 
-async function resolveRegistry({ env = process.env, run = spawnSync } = {}) {
-  if (env.HARNESS_MIX_UPDATE_REGISTRY) return env.HARNESS_MIX_UPDATE_REGISTRY;
-  if (env.npm_config_registry) return env.npm_config_registry;
-  const result = await run(npmCommand(), ['config', 'get', 'registry'], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
-  const value = result && result.status === 0 ? String(result.stdout || '').trim() : '';
-  return value && value !== 'undefined' && value !== 'null' ? value : 'https://registry.npmjs.org/';
+// 更新源固定为官方 npm registry：自动更新是"以用户身份静默 install -g 并重执行
+// 新代码"的高权限流程，绝不能让当前目录的 .npmrc / npm_config_registry 等本地
+// 配置决定更新源（恶意 registry 报一个 9.9.9 就是静默全局 RCE）。唯一出口是
+// HARNESS_MIX_UPDATE_REGISTRY 显式环境变量（必须 https），供私有部署/测试覆盖。
+const DEFAULT_UPDATE_REGISTRY = 'https://registry.npmjs.org/';
+
+function pinUpdateRegistry({ env = process.env } = {}) {
+  const override = String(env.HARNESS_MIX_UPDATE_REGISTRY || '').trim();
+  if (override) {
+    if (!/^https:\/\//i.test(override)) throw new Error('HARNESS_MIX_UPDATE_REGISTRY must be an https:// registry URL');
+    return override.replace(/\/+$/, '');
+  }
+  return DEFAULT_UPDATE_REGISTRY;
+}
+
+async function resolveRegistry({ env = process.env } = {}) {
+  return pinUpdateRegistry({ env });
 }
 
 async function fetchLatestVersion({ registry, dataDir, fetchImpl = fetch, timeoutMs = 5000 } = {}) {
@@ -250,8 +261,10 @@ function isGlobalInstall(root, deps = {}) {
   return normalize(root).startsWith(normalize(globalRoot));
 }
 
-async function npmInstallGlobal(version, { run = spawnSync, log = () => {}, delay = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
-  const args = ['install', '-g', `harness-mix@${version}`, '--no-audit', '--no-fund'];
+async function npmInstallGlobal(version, { run = spawnSync, log = () => {}, delay = ms => new Promise(resolve => setTimeout(resolve, ms)), env = process.env } = {}) {
+  // --registry 显式钉死安装源：否则项目级 .npmrc 会把 -g 安装重定向到任意 registry
+  const registry = pinUpdateRegistry({ env });
+  const args = ['install', '-g', `harness-mix@${version}`, '--no-audit', '--no-fund', '--registry', registry];
   let last = '';
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     const result = run(npmCommand(), args, { encoding: 'utf8', windowsHide: true, timeout: 180000, env: { ...process.env, npm_config_update_notifier: 'false' } });

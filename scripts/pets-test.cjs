@@ -12,6 +12,7 @@ const {
   validatePetMetadata,
   parseWindowsProxySettings,
   isLoopbackTarget,
+  isAllowedSpritesheetUrl,
   downloadSpritesheet,
   CURATED_COMMUNITY_PETS,
   PET_ID_PATTERN,
@@ -182,6 +183,9 @@ function webpPayload(label) {
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   // 主 market 的社区接口指向必 500 的路径：所有 community() 调用走本地收录回落，测试不触网
   env.HARNESS_MIX_PETS_API = `${baseUrl}/community-down`;
+  // 精灵图下载源白名单在生产只放行 codex-pets.net；本测试全部走本地 mock 服务器，
+  // 显式放开白名单（install 的 SSRF 防线仍由独立的拒绝用例覆盖）
+  env.HARNESS_MIX_PETS_API_OVERRIDE_URLS = '1';
 
   const leftoverArtifacts = () =>
     fs.readdirSync(petsDir).filter(name => name.startsWith('.tmp-') || name.startsWith('.bak-'));
@@ -314,6 +318,22 @@ function webpPayload(label) {
     assert.equal(communityMeta.displayName, 'Community Pet');
     assert.equal(communityMeta.spriteVersionNumber, 1);
     assert.deepEqual(leftoverArtifacts(), [], 'no staging/backup dirs left after community install');
+
+    // 7a. 下载源白名单（SSRF 防线）：未显式放开时，非 codex-pets.net 的 URL 必须拒绝，
+    // 且不产生任何文件/目录残留；显式 opt-in 的 env 才放行其他来源
+    const strictEnv = { ...env };
+    delete strictEnv.HARNESS_MIX_PETS_API_OVERRIDE_URLS;
+    const strictMarket = createPetMarket({ env: strictEnv });
+    await assert.rejects(
+      () => strictMarket.install({ id: 'ssrf-pet', displayName: 'SSRF Pet', spritesheetUrl: 'http://169.254.169.254/latest/meta-data/' }),
+      /not allowed/,
+      '非白名单下载源必须拒绝',
+    );
+    assert.ok(!fs.existsSync(path.join(petsDir, 'ssrf-pet')), 'SSRF 拒绝不得创建目录');
+    assert.deepEqual(leftoverArtifacts(), [], 'SSRF 拒绝不留残件');
+    assert.equal(isAllowedSpritesheetUrl('https://codex-pets.net/assets/pets/v/1/x/spritesheet.webp'), true, '官方社区站资源放行');
+    assert.equal(isAllowedSpritesheetUrl('http://169.254.169.254/x.webp'), false, '元数据地址拒绝');
+    assert.equal(isAllowedSpritesheetUrl('http://127.0.0.1:9/x.webp'), false, '环回地址拒绝');
 
     // 7b. community() 在线路径：mock 接口返回的数据被映射，已安装的 id 带 installed 标记；
     // 出站参数被清洗（trending 已下线回落 popular，pageSize 钳到接口上限，page 不小于 1）

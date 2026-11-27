@@ -42,6 +42,64 @@ fn json_escape(value: &str) -> String {
     out
 }
 
+// Credential-shaped tokens must not reach the invocation journal: args can carry
+// --api-key style flags and stderr can echo upstream API errors. Same spirit as
+// redact.js on the Node side; deliberately conservative (false positives beat leaks).
+fn token_needs_mask(token: &str) -> bool {
+    let lower = token.to_lowercase();
+    const PREFIXES: &[&str] = &[
+        "sk-", "sk:", "ghp_", "gho_", "ghs_", "ghu_", "ghr_", "github_pat_",
+        "akia", "aiza", "xox", "bearer", "authorization", "eyj",
+    ];
+    if PREFIXES.iter().any(|prefix| lower.contains(prefix)) {
+        return true;
+    }
+    // key=value / key: value shapes where the key looks secret-ish
+    for (index, sep) in ['=', ':'].iter().enumerate() {
+        let _ = index;
+        if let Some(eq) = lower.find(*sep) {
+            let key = lower[..eq].trim_end();
+            let last = key.rsplit(|c: char| !c.is_alphanumeric() && c != '_' && c != '-').next().unwrap_or("");
+            const SECRET_KEYS: &[&str] = &[
+                "token", "secret", "password", "passwd", "api_key", "apikey", "authorization",
+                "credential", "cookie", "private_key", "access_key", "session_key",
+            ];
+            if SECRET_KEYS.iter().any(|candidate| last.ends_with(candidate)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn redact_text(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut token = String::new();
+    for c in value.chars() {
+        if c.is_whitespace() {
+            if !token.is_empty() {
+                if token_needs_mask(&token) {
+                    out.push_str("[redacted]");
+                } else {
+                    out.push_str(&token);
+                }
+                token.clear();
+            }
+            out.push(c);
+        } else {
+            token.push(c);
+        }
+    }
+    if !token.is_empty() {
+        if token_needs_mask(&token) {
+            out.push_str("[redacted]");
+        } else {
+            out.push_str(&token);
+        }
+    }
+    out
+}
+
 // Invocation journal next to the exe: one JSON line on spawn, one on exit.
 // The desktop spawns this shim for every CLI call, so this is the ground
 // truth for which invocation fails and with what stderr.
@@ -63,7 +121,7 @@ fn log_line(exe_dir: &Path, line: &str) {
 fn log_spawn(exe_dir: &Path, mode: &str, args: &[String]) {
     let args = args
         .iter()
-        .map(|a| format!("\"{}\"", json_escape(a)))
+        .map(|a| format!("\"{}\"", json_escape(&redact_text(a))))
         .collect::<Vec<_>>()
         .join(",");
     log_line(
@@ -79,7 +137,7 @@ fn log_spawn(exe_dir: &Path, mode: &str, args: &[String]) {
 
 #[cfg(not(unix))]
 fn log_exit(exe_dir: &Path, code: i32, stderr_tail: &[u8]) {
-    let tail = json_escape(&String::from_utf8_lossy(stderr_tail));
+    let tail = json_escape(&redact_text(&String::from_utf8_lossy(stderr_tail)));
     log_line(
         exe_dir,
         &format!(
@@ -242,17 +300,26 @@ fn run() -> io::Result<i32> {
         let mut command = Command::new(&node);
         command.arg("--max-old-space-size=8192");
         command.arg(host_script);
+        command.env("HARNESSMIX_STOCK_CODEX_PATH", &stock);
         command
     } else {
         Command::new(&stock)
     };
+    if !server {
+        // 红线：官方 CLI 透传绝不携带 HARNESS_MIX_* / HARNESSMIX_* 变量——
+        // 官方执行环境里的子进程一旦解析这些变量就可能被重定向到任意可执行文件。
+        for (name, _) in env::vars() {
+            if name == "CODEX_CLI_PATH" || name.starts_with("HARNESSMIX_") || name.starts_with("HARNESS_MIX_") {
+                command.env_remove(&name);
+            }
+        }
+    }
     command
         .args(&args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .env_remove("CODEX_CLI_PATH")
-        .env("HARNESSMIX_STOCK_CODEX_PATH", &stock);
+        .env_remove("CODEX_CLI_PATH");
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
 

@@ -30,10 +30,40 @@ function descendantPids(rows, root) {
 
 // Force-terminate a process tree. Resolves once the attempt finished; never
 // throws and never rejects, so callers can fire-and-forget with `void`.
-function terminateTree(pid, { timeoutMs = 5000 } = {}) {
+// `expectedImage`: when provided (Windows), the live process at `pid` must run
+// this exact executable before taskkill fires — a delayed kill after the target
+// exited can otherwise land on a reused PID and take down an innocent tree.
+function terminateTree(pid, { timeoutMs = 5000, expectedImage = null } = {}) {
   if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return Promise.resolve();
-  return new Promise(resolve => {
-    if (process.platform !== 'win32') {
+  const normalizeImage = value => String(value || '').trim().replace(/\//g, '\\').toLowerCase();
+  const wanted = normalizeImage(expectedImage);
+  const win32Kill = async () => {
+    if (wanted) {
+      const actual = await new Promise(resolve => {
+        execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+          `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" -Property ExecutablePath).ExecutablePath`],
+          { encoding: 'utf8', windowsHide: true, timeout: timeoutMs, maxBuffer: 1024 * 1024 },
+          (error, stdout) => resolve(error ? null : String(stdout).trim() || null));
+      });
+      // 进程已退出(PID 空闲或复用)或换了主程序:都不动手,宁可放过不可错杀
+      if (!actual || normalizeImage(actual) !== wanted) return;
+    }
+    await new Promise(resolve => {
+      let settled = false;
+      const killer = spawn('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      const timer = setTimeout(() => { try { killer.kill(); } catch { /* ignore */ } done(); }, timeoutMs);
+      function done() {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      }
+      killer.on('error', done);
+      killer.on('close', done);
+    });
+  };
+  if (process.platform !== 'win32') {
+    return new Promise(resolve => {
       execFile('ps', ['-ax', '-o', 'pid=', '-o', 'ppid='], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (error, rows) => {
         const descendants = error ? [] : descendantPids(rows, pid);
         for (const target of [...descendants, pid]) {
@@ -41,20 +71,9 @@ function terminateTree(pid, { timeoutMs = 5000 } = {}) {
         }
         resolve();
       });
-      return;
-    }
-    let settled = false;
-    const killer = spawn('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-    const timer = setTimeout(() => { try { killer.kill(); } catch { /* ignore */ } done(); }, timeoutMs);
-    function done() {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve();
-    }
-    killer.on('error', done);
-    killer.on('close', done);
-  });
+    });
+  }
+  return win32Kill().catch(() => {});
 }
 
 // Windows console children never inherit the WinINET system proxy: Go CLIs

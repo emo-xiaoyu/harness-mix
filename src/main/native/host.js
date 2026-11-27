@@ -25,16 +25,30 @@ async function runNativeHost() {
     return value;
   };
   // Keep the debug journal bounded (5MB × 3) and free of credential-looking text.
+  // Writes go through an append stream instead of per-frame appendFileSync: the
+  // protocol hot path used to block the single-threaded host on every frame.
+  let trafficStream = null;
+  let trafficBytes = 0;
   const rotateTraffic = () => {
     try {
-      if (!fs.existsSync(trafficLog) || fs.statSync(trafficLog).size < 5 * 1024 * 1024) return;
+      trafficStream?.end();
+    } catch { /* best-effort */ }
+    trafficStream = null;
+    trafficBytes = 0;
+    try {
       fs.rmSync(`${trafficLog}.2`, { force: true });
       if (fs.existsSync(`${trafficLog}.1`)) fs.renameSync(`${trafficLog}.1`, `${trafficLog}.2`);
       fs.renameSync(trafficLog, `${trafficLog}.1`);
     } catch { /* best-effort */ }
   };
   const traffic = (kind, message) => {
-    try { fs.appendFileSync(trafficLog, JSON.stringify({ ts: Date.now(), pid: process.pid, kind, message: redact(slim(message)) }) + '\n'); } catch {}
+    try {
+      if (!trafficStream || trafficStream.destroyed) trafficStream = fs.createWriteStream(trafficLog, { flags: 'a' });
+      if (trafficBytes >= 5 * 1024 * 1024) rotateTraffic();
+      const line = JSON.stringify({ ts: Date.now(), pid: process.pid, kind, message: redact(slim(message)) }) + '\n';
+      trafficBytes += Buffer.byteLength(line);
+      trafficStream.write(line);
+    } catch { /* best-effort */ }
   };
   const runtime = new HostRuntime({ dataDirectory: directory });
   // Heartbeat: lets the launcher tell a live instance from leftovers, and gives
@@ -43,7 +57,6 @@ async function runNativeHost() {
   const instanceFile = path.join(path.dirname(directory), 'runtime', 'instance.json');
   const writeInstance = () => {
     try {
-      rotateTraffic();
       fs.mkdirSync(path.dirname(instanceFile), { recursive: true });
       fs.writeFileSync(`${instanceFile}.tmp`, JSON.stringify({ pid: process.pid, version: process.env.HARNESS_MIX_VERSION || null, startedAt, beatAt: Date.now(), mode: 'native-host' }));
       fs.renameSync(`${instanceFile}.tmp`, instanceFile);
@@ -54,9 +67,10 @@ async function runNativeHost() {
   if (heartbeat.unref) heartbeat.unref();
   const writeCrash = (kind, error) => {
     try {
+      // crash 落盘前过 redact：错误文本可能携带上游 API 响应体/会话内容片段
       fs.writeFileSync(path.join(path.dirname(instanceFile), `crash-${Date.now()}.json`), JSON.stringify({
         kind, pid: process.pid, version: process.env.HARNESS_MIX_VERSION || null, at: Date.now(),
-        message: String((error && error.message) || error), stack: String((error && error.stack) || ''),
+        message: redact(String((error && error.message) || error)), stack: redact(String((error && error.stack) || '')),
       }, null, 2));
     } catch { /* diagnostics are best-effort */ }
   };
@@ -142,7 +156,12 @@ async function runNativeHost() {
   };
   const protocol = new NativeProtocol(runtime, write, requestOfficial);
   const env = { ...process.env };
-  delete env.CODEX_CLI_PATH;
+  // 红线：官方 Codex 线程绝不携带 HARNESS_MIX_* / HARNESSMIX_* 环境变量。settings
+  // 注入的 HARNESSMIX_*_COMMAND 等一旦随官方 app-server 继承，官方执行环境里的
+  // 子进程解析这些变量就可能被重定向到任意可执行文件。CODEX_CLI_PATH 一并清除。
+  for (const key of Object.keys(env)) {
+    if (key === 'CODEX_CLI_PATH' || key.startsWith('HARNESSMIX_') || key.startsWith('HARNESS_MIX_')) delete env[key];
+  }
   // Forward the Desktop's original CLI arguments (the shim preserves them in argv):
   // -c overrides such as features.* and mcp_servers.codex_app must reach the stock
   // app-server, otherwise per-thread configs referencing them fail config loading.
@@ -172,7 +191,7 @@ async function runNativeHost() {
         }
       }
       write(value);
-    } catch (error) { console.error('[Harness Mix protocol]', error.message); }
+    } catch (error) { console.error('[Harness Mix protocol]', redact(String(error.message))); }
   });
   const input = readline.createInterface({ input: process.stdin });
   let closing = false;
@@ -189,9 +208,11 @@ async function runNativeHost() {
     releaseQueryServer(true);
     await ready.catch(() => {});
     await runtime.close();
+    try { trafficStream?.end(); } catch { /* best-effort */ }
     if (official) {
       official.stdin.end();
-      const timer = setTimeout(() => { void terminateTree(official.pid); }, 2000); timer.unref();
+      // 2 秒窗口内 PID 可能被系统复用：杀树前复核可执行文件身份，宁可放过不可错杀
+      const timer = setTimeout(() => { void terminateTree(official.pid, { expectedImage: stock }); }, 2000); timer.unref();
     }
   }
   input.on('line', line => {
@@ -217,14 +238,14 @@ async function runNativeHost() {
         official.stdin.write(`${JSON.stringify(message)}\n`);
       } catch (error) {
         if (message?.method && message.id !== undefined) write({ id: message.id, error: { code: -32603, message: error.message } });
-        else console.error('[Harness Mix host]', error.message);
+        else console.error('[Harness Mix host]', redact(String(error.message)));
       }
     })();
   });
   input.on('close', () => void close());
   process.once('SIGTERM', () => void close());
   process.once('SIGINT', () => void close());
-  official?.on('error', error => { console.error(error); void close(); });
+  official?.on('error', error => { console.error(redact(String(error?.stack || error))); void close(); });
   official?.on('exit', () => { void close(); });
   await ready;
   // 线程索引加载完成后补发持久化外部线程的 thread/started：转正重发修复上线前
