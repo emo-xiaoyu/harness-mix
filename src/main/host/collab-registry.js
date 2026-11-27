@@ -47,7 +47,9 @@ class CollabRegistry {
   }
 
   async start(url) {
-    await fsp.mkdir(this.directory, { recursive: true });
+    // 0o700：实例文件携带每线程 key，目录不应对同机其他用户开放（Windows 下 mode 忽略，
+    // 由用户profile ACL 兜底；POSIX 多用户机器是真实威胁面）
+    await fsp.mkdir(this.directory, { recursive: true, mode: 0o700 });
     this.instanceFile = path.join(this.directory, `instance-${randomUUID()}.json`);
     this.state = { pid: process.pid, startedAt: Date.now(), url, cwds: {} };
     await this.#write();
@@ -119,7 +121,7 @@ class CollabRegistry {
     const tmp = `${target}.${process.pid}.${randomUUID()}.tmp`;
     const run = (this.writing ?? Promise.resolve()).then(async () => {
       try {
-        await fsp.writeFile(tmp, JSON.stringify(this.state), 'utf8');
+        await fsp.writeFile(tmp, JSON.stringify(this.state), { encoding: 'utf8', mode: 0o600 });
         for (let attempt = 0; ; attempt++) {
           try { await fsp.rename(tmp, target); break; }
           catch (error) {
@@ -153,6 +155,14 @@ async function discoverRegistry({ cwd, directory = defaultDirectory() } = {}) {
       const parsed = JSON.parse(await fsp.readFile(path.join(directory, name), 'utf8'));
       const bucket = parsed?.cwds?.[target];
       if (!parsed?.url || !bucket) continue;
+      // 控制面只会是本机回环地址；注册目录被篡改(或指向任意外网的伪造条目)时
+      // 跳过该实例，绝不能把 Bearer key 发往非回环地址
+      let loopback = false;
+      try {
+        const u = new URL(parsed.url);
+        loopback = u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname);
+      } catch { loopback = false; }
+      if (!loopback) continue;
       for (const [threadId, entry] of Object.entries(bucket)) {
         if (entry?.key) found.push({ instance: name, url: parsed.url, threadId, ...entry });
       }

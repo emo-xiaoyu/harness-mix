@@ -1,6 +1,6 @@
 const http = require('node:http');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, timingSafeEqual } = require('node:crypto');
 const { tools } = require('./handoff-tools');
 
 const knownTools = new Set(tools.map(tool => tool.name));
@@ -17,7 +17,13 @@ class HandoffAccess {
       this.server.once('error', reject);
       this.server.listen(0, '127.0.0.1', resolve);
     });
-    await this.starting;
+    // 首次监听失败不缓存成永久不可用:清掉 rejected promise,下一次连接重试
+    try {
+      await this.starting;
+    } catch (error) {
+      if (this.starting) this.starting = null;
+      throw error;
+    }
     // 原生会话重开会产生新 key：清掉同线程旧 key，避免悬空授权累积
     for (const [key, scope] of this.keys) if (scope.threadId === thread.id) this.keys.delete(key);
     const key = randomUUID();
@@ -36,7 +42,15 @@ class HandoffAccess {
   async handle(req, res) {
     const reply = (status, value) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
     const key = /^Bearer\s+(.+)$/.exec(req.headers.authorization || '')?.[1];
-    const scope = key ? this.keys.get(key) : null;
+    // 常量时间比较统一收口(键为 UUIDv4、仅回环,属纵深防御)
+    const bearer = Buffer.from(key ?? '');
+    let scope = null;
+    if (key) {
+      for (const [want, value] of this.keys) {
+        const expected = Buffer.from(want);
+        if (expected.length === bearer.length && timingSafeEqual(expected, bearer)) { scope = value; break; }
+      }
+    }
     if (!scope || this.closing || req.method !== 'POST' || req.url !== '/' || req.headers.origin) return reply(403, { error: 'Forbidden' });
     try {
       let body = '';

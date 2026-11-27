@@ -405,7 +405,9 @@ async function main() {
     await assert.rejects(bridge.request('harnessmix/thread/workspace/push', { threadId }), /该任务未使用 Worktree 隔离工作区/);
     const dummyWorktreeThread = await bridge.request('thread/start', { cwd: root, model: routeModel('pi') });
     const dummyThreadId = dummyWorktreeThread.thread.id;
-    const dummyWorkspaceDir = path.join(root, 'dummy-wt');
+    // 受管容器约定：workspace.root 必须位于 <source>-harness-worktrees/ 内
+    // （removeWorkspace 在 rm -rf 前做容器校验，容器外的合成 root 会被拒绝删除）
+    const dummyWorkspaceDir = path.join(`${root}-harness-worktrees`, 'dummy-wt');
     await fs.mkdir(dummyWorkspaceDir, { recursive: true });
     const dummyTargetThread = runtime.threads.find(t => t.id === dummyThreadId);
     dummyTargetThread.workspace = {

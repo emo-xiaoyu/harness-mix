@@ -151,7 +151,7 @@ async function diffOfPatches(previousPatch, currentPatch) {
     await fs.writeFile(fresh, currentPatch);
     let out;
     try {
-      out = await git(dir, ['diff', '--no-index', '--unified=1', '--', approved, fresh]);
+      out = await git(dir, ['diff', '--no-index', '--unified=1', '--no-ext-diff', '--no-textconv', '--', approved, fresh]);
     } catch (error) {
       if (error.code !== 1) throw error;
       out = String(error.stdout || '');
@@ -235,8 +235,34 @@ async function applyWorkspace(workspace, expectedDigest) {
   return review;
 }
 
+// workspace.root is persisted state; before any recursive delete, assert it still
+// lives inside the managed `<source>-harness-worktrees/` container so a corrupted
+// or tampered record can never turn a cleanup into an arbitrary rm -rf.
+function managedContainerOf(workspace) {
+  if (!workspace?.source || !workspace?.root) return null;
+  return path.join(path.dirname(workspace.source), `${path.basename(workspace.source)}-harness-worktrees`);
+}
+
+function assertManagedRoot(workspace) {
+  if (!workspace || workspace.mode !== 'worktree') return;
+  const root = String(workspace.root || '');
+  const container = managedContainerOf(workspace);
+  if (container) {
+    const normalize = value => value.replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase();
+    if (normalize(root).startsWith(`${normalize(container)}/`)) return;
+    throw new Error(`拒绝删除非受管工作区：${root} 不在 ${container} 内`);
+  }
+  // No source recorded: fall back to the naming contract (container suffix + uuid-ish id).
+  const parent = path.basename(path.dirname(root));
+  const id = path.basename(root);
+  if (!parent.endsWith('-harness-worktrees') || !/^[0-9a-f-]{16,}$/i.test(id)) {
+    throw new Error(`拒绝删除非受管工作区：${root} 不符合隔离工作区命名约定`);
+  }
+}
+
 async function removeWorkspace(workspace) {
   if (!workspace || workspace.mode !== 'worktree') return;
+  assertManagedRoot(workspace);
   try {
     await git(workspace.source, ['worktree', 'remove', '--force', workspace.root]);
   } catch {}
@@ -252,8 +278,20 @@ async function discardWorkspace(workspace) {
   return { discarded: true, branch: workspace.branch };
 }
 
+// Ref names arrive from protocol params; keep them single refspecs (no ':'),
+// option-like tokens and range tricks out of `update-ref`/`push`.
+const REF_NAME_PATTERN = /^(?!-)(?!.*\.\.)[A-Za-z0-9._\-]+(?:\/[A-Za-z0-9._\-]+)*$/;
+
+function assertRefName(value, label) {
+  if (typeof value !== 'string' || !REF_NAME_PATTERN.test(value) || value.length > 256) {
+    throw new Error(`非法的 Git ${label}：'${value}'`);
+  }
+}
+
 async function pushWorkspace(workspace, remote = 'origin', remoteBranch = workspace.branch) {
   if (!workspace || workspace.mode !== 'worktree') throw new Error('仅隔离工作区支持推送远程分支');
+  assertRefName(workspace.branch, '分支名');
+  assertRefName(remoteBranch, '目标分支名');
   const currentTree = await tree(workspace.root);
   let parentCommit = workspace.baseCommit;
   try {
