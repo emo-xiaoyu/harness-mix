@@ -738,7 +738,13 @@ class QuestionBridge {
       return;
     }
 
-    if (this.approvals && toolName) {
+    if (this.approvals) {
+      if (!toolName) {
+        // 审批模式下名字缺失的工具事件不可缺省放行：deny 结算，避免钩子侧悬挂
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ decision: 'deny', reason: 'Tool call name missing' }));
+        return;
+      }
       const requestId = `antigravity-app-${randomUUID()}`;
       this.pending.set(requestId, { type: 'approval', toolCall, response: res });
       this.emit({
@@ -755,6 +761,7 @@ class QuestionBridge {
       return;
     }
 
+    // 非审批模式（auto-accept）：维持缺省放行
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ decision: 'allow' }));
   }
@@ -787,7 +794,8 @@ class QuestionBridge {
     }
 
     if (pending.type === 'approval') {
-      const allowed = !response?.cancelled && (response?.optionId === 'allow' || response?.confirmed !== false);
+      // fail-closed：只有显式 allow 选项或 confirmed:true 才放行，字段缺失一律 deny
+      const allowed = !response?.cancelled && (response?.optionId === 'allow' || response?.confirmed === true);
       const decision = allowed ? 'allow' : 'deny';
       const reason = allowed ? 'User approved this tool call once.' : 'User denied this tool call.';
       if (!pending.response.writableEnded) {

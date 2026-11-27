@@ -4,6 +4,11 @@ const { JsonlProcess, cliSpawn } = require('../host/jsonl');
 const { createHermesSubagentBridge } = require('./hermes-subagents');
 
 const textOf = content => Array.isArray(content) ? content.map(c => c.text ?? c.content?.text ?? '').filter(Boolean).join('\n') : content?.text || '';
+// 机器级覆盖：环境变量整数优先，非法/缺失回落默认值（与 native-acp 同语义）
+const envMs = (name, fallback) => {
+  const parsed = Number.parseInt(String(process.env[name] ?? ''), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+};
 function catalog(session) {
   const options = session.state.configOptions || [];
   const modelConfig = options.find(o => o.category === 'model' || o.id === 'model');
@@ -135,11 +140,29 @@ function acpAdapter({ id, name, bin, args, executable = false, images = false, f
       async send(session, text, hooks, attachments) {
         if (attachments?.images?.length && !session.state.agentCapabilities?.promptCapabilities?.image) throw new Error(`${name} 原生 ACP 不支持图片`);
         const prompt = [...(text ? [{ type: 'text', text }] : []), ...(attachments?.images || []).map(i => ({ type: 'image', data: i.data, mimeType: i.mime }))];
-        const result = await session.process.request('session/prompt', { sessionId: session.nativeSessionId, prompt });
+        session.state.promptInFlight = true;
+        let result;
+        try {
+          result = await session.process.request('session/prompt', { sessionId: session.nativeSessionId, prompt });
+        } finally { session.state.promptInFlight = false; }
         await session.subagents?.scan();
         hooks.emit({ kind: 'completed', finalAnswer: result.stopReason !== 'cancelled' });
       },
-      async cancel(session) { session.process.notify('session/cancel', { sessionId: session.nativeSessionId }); },
+      async cancel(session) {
+        session.process.notify('session/cancel', { sessionId: session.nativeSessionId });
+        // 宽限期兜底（对齐 native-acp 的 cancelGraceMs 语义）：原生端不响应
+        // session/cancel 时强杀进程，挂起的 prompt 经 #failAll 结算为错误，
+        // 回合不再永久悬挂
+        if (session.state.promptInFlight) {
+          const grace = setTimeout(() => {
+            if (session.state.promptInFlight) {
+              session.process.stop();
+              session.state.promptInFlight = false;
+            }
+          }, envMs('HARNESS_MIX_TURN_CANCEL_GRACE_MS', 15_000));
+          grace.unref?.();
+        }
+      },
       async respond(session, requestId, response) {
         const pending = session.pendingApprovals.get(requestId);
         if (!pending) throw new Error('Unknown native approval');

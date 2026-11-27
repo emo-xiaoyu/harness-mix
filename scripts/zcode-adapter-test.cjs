@@ -290,6 +290,11 @@ const zcode = require('../src/main/adapters/zcode');
     assert.equal(trim(`xx${'0123456789AB'}`, `${'0123456789AB'}cd`), 'cd', '12 字符重叠必须裁剪');
     assert.equal(trim(`xx${'0123456789A'}`, `${'0123456789A'}cd`), `${'0123456789A'}cd`, '11 字符重叠低于阈值不裁剪');
     assert.equal(trim('abcdefgh1234', 'abcdefgh1234'), '', '纯重放（无增量）整段丢弃');
+    // 合法重复保护：尾部周期性重复（分隔线/缩进）+ 重叠为周期整数倍时不裁剪，
+    // 避免模型正常输出连续分隔线被当成重放静默吞掉
+    assert.equal(trim('前言\n================', '================后续'), '================后续', '周期性分隔线重叠不裁剪');
+    assert.equal(trim('正文            ', '            换行'), '            换行', '周期性缩进重叠不裁剪');
+    assert.equal(trim(`xx${'0123456789AB'}`, `${'0123456789AB'}cd`), 'cd', '非周期重叠仍裁剪');
     const replayMark = events.length;
     await adapter.send(session, '流恢复');
     const replayText = events.slice(replayMark).filter(event => event.kind === 'text-delta').map(event => event.text).join('');

@@ -406,7 +406,8 @@ function create() {
           ? { kind: "rejected", error: { name: "Error", message: "用户取消" } }
           : { kind: "result", value: { answers: [{ id: pending.question?.id ?? "question", selected: answer != null && pending.question?.options?.length ? [String(answer)] : [], ...(answer != null && !pending.question?.options?.length ? { custom: String(answer) } : {}) }] } };
       } else {
-        const value = response?.cancelled ? "cancelled" : response?.optionId ?? (response?.confirmed === false ? "rejected" : "allowed-once");
+        // fail-closed：只有显式确认才放行，字段缺失一律 rejected
+        const value = response?.cancelled ? "cancelled" : response?.optionId ?? (response?.confirmed === true ? "allowed-once" : "rejected");
         outcome = { kind: "result", value };
       }
       await session.host.answerWaterfall(pending.eventId, outcome);

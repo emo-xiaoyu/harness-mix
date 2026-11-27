@@ -532,8 +532,11 @@ function handleServerRequest(session, request) {
     return { headersApplied: true, requestAuth: { apiKey } };
   }
   if (request.method === 'interaction/requestPermission') {
+    // fail-closed：只有显式确认（accept 选项或 confirmed:true）才放行；
+    // 字段缺失/未知形态一律 deny，绝不缺省放行
     return parkInteraction(session, request, answer => ({
-      decision: answer.optionId === 'decline' ? 'deny' : 'allow',
+      decision: answer?.optionId === 'decline' ? 'deny'
+        : (answer?.optionId === 'accept' || answer?.confirmed === true) ? 'allow' : 'deny',
     }));
   }
   if (request.method === 'interaction/requestUserInput') {
@@ -588,11 +591,29 @@ function credentialValueFor(providerId) {
 // trimming any replayed overlap — a delta that begins with the accumulated
 // text's own tail. A genuine continuation cannot repeat the exact 12+ chars it
 // just ended with, while a replayed window always does.
+// 合法重复保护：累积文本尾部本身是周期性重复（分隔线 "===="、缩进空格串等），
+// 且重叠段恰为该周期的整数倍时，这是模型的正常连续输出而非重放——不裁剪。
+// 裁剪丢失是静默且不可恢复的内容损失，重复显示只是外观瑕疵，不对称时宁可放过。
+// 周期探测限制在 1..8 字符；只有 12+ 字符重叠才会进入裁剪分支，误判面很小。
+function periodicTailOverlap(accumulated, overlap) {
+  for (let period = 1; period <= 8; period += 1) {
+    const window = accumulated.slice(-period * 2);
+    if (window.length < period * 2) break;
+    if (window.slice(0, period) !== window.slice(period)) continue;
+    const unit = window.slice(0, period);
+    if (overlap.length % period === 0 && overlap === unit.repeat(overlap.length / period)) return true;
+  }
+  return false;
+}
+
 function trimStreamReplayOverlap(accumulated, delta) {
   if (!accumulated) return delta;
   const longest = Math.min(accumulated.length, delta.length);
   for (let length = longest; length >= 12; length -= 1) {
-    if (accumulated.endsWith(delta.slice(0, length))) return delta.slice(length);
+    if (accumulated.endsWith(delta.slice(0, length))) {
+      if (periodicTailOverlap(accumulated, delta.slice(0, length))) return delta;
+      return delta.slice(length);
+    }
   }
   return delta;
 }
@@ -940,7 +961,9 @@ function create() {
       // decline 必须走 buildAnswer 映射成 {decision:'deny'}；短路成 {cancelled:true}
       // 会让服务端把「拒绝」当「无应答」处理。
       if (response?.cancelled || response?.confirmed === false) resolvePending({ cancelled: true });
-      else resolvePending({ optionId: response?.optionId, value: response?.value });
+      // confirmed 一并透传：requestPermission 的决策点是 fail-closed 的，
+      // 没有显式确认信号就到不了 allow
+      else resolvePending({ optionId: response?.optionId, value: response?.value, confirmed: response?.confirmed === true });
     },
 
     async listModelsFor(session) {

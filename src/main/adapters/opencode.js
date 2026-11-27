@@ -72,7 +72,7 @@ function projectEvent(session, event, emit) {
     const part = state.parts.get(p.partID);
     if (part && p.field === 'text') { part.text = (part.text || '') + p.delta; projectPart(session, part, emit); }
   }
-  if (event.type === 'session.diff') emit({ kind: 'file-change', source: 'native', changes: p.diff.filter(d => d.file && d.patch).map(d => ({ path: d.file, patch: d.patch, changeType: d.status || 'modified', complete: true })) });
+  if (event.type === 'session.diff') emit({ kind: 'file-change', source: 'native', changes: (Array.isArray(p.diff) ? p.diff : []).filter(d => d && d.file && d.patch).map(d => ({ path: d.file, patch: d.patch, changeType: d.status || 'modified', complete: true })) });
   if (event.type === 'permission.asked') {
     state.permissions.set(p.id, p);
     emit({ kind: 'approval', requestId: p.id, method: 'select', title: p.permission, message: (p.patterns || []).join('\n'),

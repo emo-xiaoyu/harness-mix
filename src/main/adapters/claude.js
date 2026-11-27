@@ -226,7 +226,8 @@ function toPermissionResult(pending, response) {
     if (answer == null) return { behavior: "deny", message: "用户未作答" };
     return { behavior: "allow", updatedInput: { ...input, answers: { [question.question ?? "question"]: String(answer) } } };
   }
-  const choice = response?.optionId ?? (response?.confirmed === false ? "deny" : "allow");
+  // fail-closed：只有显式确认（选项或 confirmed:true）才放行，字段缺失一律 deny
+  const choice = response?.optionId ?? (response?.confirmed === true ? "allow" : "deny");
   if (choice === "deny") return { behavior: "deny", message: "用户拒绝了该操作" };
   if (choice === "allowAlways" && Array.isArray(suggestions) && suggestions.length) {
     return { behavior: "allow", updatedInput: input, updatedPermissions: suggestions };

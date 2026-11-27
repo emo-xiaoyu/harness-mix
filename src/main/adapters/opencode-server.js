@@ -56,7 +56,15 @@ class OpenCodeServer {
           while ((boundary = buffer.indexOf('\n\n')) >= 0) {
             const frame = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
             const data = frame.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
-            if (data) onEvent(JSON.parse(data));
+            if (!data) continue;
+            // 单个坏帧(代理注入/版本差异导致的残缺 JSON)只丢该帧并计数，
+            // 不再让整条事件流被 onError 断开、活跃回合被连带取消
+            try {
+              onEvent(JSON.parse(data));
+            } catch (error) {
+              this.badFrames = (this.badFrames || 0) + 1;
+              if (this.onBadFrame) this.onBadFrame(this.badFrames, error);
+            }
           }
         }
       } catch (error) { if (!this.closed) onError(error); }

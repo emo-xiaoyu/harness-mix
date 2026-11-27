@@ -41,8 +41,17 @@ function transcriptMessages(body) {
   return messages;
 }
 
+// 已知终态：KILLED → failed；其余识别到的完成态 → success；未知状态保持 running
+// （宁可停留在“运行中”也不把未知状态误报成功）。此前除 KILLED 外一律 running，
+// 正常完成的子代理在 UI 里永远显示运行中。
+const SUBAGENT_SUCCESS_STATES = new Set([
+  'SUBAGENT_STATE_DONE', 'SUBAGENT_STATE_COMPLETED', 'SUBAGENT_STATE_COMPLETE',
+  'SUBAGENT_STATE_SUCCEEDED', 'SUBAGENT_STATE_FINISHED',
+]);
+
 function subagentStatus(state) {
-  return state === 'SUBAGENT_STATE_KILLED' ? 'failed' : 'running';
+  if (state === 'SUBAGENT_STATE_KILLED') return 'failed';
+  return SUBAGENT_SUCCESS_STATES.has(state) ? 'success' : 'running';
 }
 
 function createAntigravitySubagentBridge({ parentId, home = os.homedir(), emit, diagnostic = () => {} }) {

@@ -626,12 +626,23 @@ function create() {
       const pending = session.pendingApprovals.get(requestId);
       if (!pending) throw new Error('Codex 原生请求已经结束');
       if (pending.method === 'mcpServer/elicitation/request') {
-        const action = response?.cancelled ? 'cancel' : response?.optionId ?? (response?.confirmed === false ? 'decline' : 'accept');
+        // fail-closed：form 模式的合法应答只带 value，value 存在视为显式应答；
+        // optionId/confirmed/value 全缺的未知形态一律 decline，绝不缺省放行
+        const action = response?.cancelled ? 'cancel'
+          : response?.optionId ?? ((response?.confirmed === true || typeof response?.value === 'string') ? 'accept' : 'decline');
         if (!['accept', 'decline', 'cancel'].includes(action)) throw new Error('Invalid MCP elicitation response');
         let content = null;
         if (action === 'accept' && pending.params.mode === 'form') {
-          content = response?.value ? JSON.parse(response.value) : {};
-          require('zod').z.fromJSONSchema(pending.params.requestedSchema).parse(content);
+          try {
+            content = response?.value ? JSON.parse(response.value) : {};
+            require('zod').z.fromJSONSchema(pending.params.requestedSchema).parse(content);
+          } catch (error) {
+            // 表单载荷解析/校验失败必须应答 decline 结算请求，否则原生侧永久悬挂
+            session.pendingApprovals.delete(requestId);
+            pending.resolve({ action: 'decline', content: null });
+            session.diagnostic?.(`MCP elicitation form payload invalid, declined: ${error.message}`);
+            return;
+          }
         }
         session.pendingApprovals.delete(requestId);
         pending.resolve({ action, content });
@@ -645,7 +656,9 @@ function create() {
         if (!pending.group.remaining.size) pending.group.resolve({ answers: pending.group.answers });
         return;
       }
-      const decision = response?.cancelled ? 'cancel' : response?.optionId ?? (response?.confirmed === false ? 'decline' : 'accept');
+      // fail-closed：Desktop 审批应答恒带布尔 confirmed；显式 accept 才放行，
+      // optionId/confirmed 双缺的未知形态一律 decline
+      const decision = response?.cancelled ? 'cancel' : response?.optionId ?? (response?.confirmed === true ? 'accept' : 'decline');
       if (pending.method === 'item/permissions/requestApproval') {
         const requested = pending.params.permissions ?? {};
         pending.resolve({

@@ -21,6 +21,9 @@ module.exports = acpAdapter({
   compaction: false,
   usage: false,
   contextUsage: false,
+  // 控制类请求（initialize/session/*，不含长跑的 session/prompt）30 秒超时：
+  // hermes CLI 挂起时不再让回合永久 pending
+  requestTimeoutMs: 30_000,
 });
 // ~/.hermes/skills is Hermes' single source of truth (categories become subdirectories);
 // it has no documented project-scope skills directory. HERMES_HOME relocates the home.
