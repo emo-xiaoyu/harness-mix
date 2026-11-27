@@ -36,6 +36,12 @@
       "level": "protocol-and-smoke",
       "checkedAt": "2026-11-04",
       "notes": "Install inspection, renderer anchor scan of app.asar, native build, protocol suite and live Shim+Host e2e all passed with no code changes: every critical Codex-native data-* anchor still present (data-message-author-role returned; the four still-missing ones — data-composer-draft-id, data-chatgpt-quick-chat-panel, data-chat-title, data-permission-mode-id — remain the graceful-fallback/ChatGPT-web tier, same as the 26.1007 baseline). Desktop bundles codex CLI 0.165.0-alpha.1.2 and the managed codex.exe pool auto-synced to 0.166.0-alpha.5.1. check + test:core-all + test:native-ui (683) + test:native-protocol + test:native-compatibility green; no recurrence of the 26.917 regressions. Full restarted Desktop acceptance still pending (26.908 remains the latest desktop-e2e entry)."
+    },
+    {
+      "desktopVersion": "26.1120.6357.0",
+      "level": "protocol-and-smoke",
+      "checkedAt": "2026-11-27",
+      "notes": "Install inspection (AppX OpenAI.Codex 26.1120.6357.0) and renderer anchor scan of app.asar: identical anchor surface to the 26.1027 baseline — data-message-author-role, data-local-conversation-item-target-ids and data-turn-key present; the same four anchors (data-composer-draft-id, data-chatgpt-quick-chat-panel, data-chat-title, data-permission-mode-id) still on the graceful-fallback/ChatGPT-web tier. versioned-renderer-adapter keeps runtime probing with no version-number gates, so no adaptation change was needed. Desktop bundles codex CLI 0.171.0-alpha.13.2 (managed codex.exe pool auto-sync path unchanged). check + test:core-all + test:native-ui (709) + test:native-protocol + test:native-compatibility + live Shim+Host e2e:native all green on the same tree. Full restarted Desktop acceptance still pending (26.908 remains the latest desktop-e2e entry)."
     }
   ]
 }
