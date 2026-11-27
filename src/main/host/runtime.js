@@ -1075,6 +1075,8 @@ class HostRuntime {
     await Promise.allSettled([...this.nativeSubagentSync.values()]);
     clearTimeout(this.saveTimer); clearTimeout(this.broadcastTimer);
     await this.#save();
+    // 用量落盘是 3s 防抖 + unref：不显式 flush，关机/退出会丢最后几秒的用量数据
+    await this.usageHistory.flush().catch(() => {});
     await this.handoffs.close();
   }
 
