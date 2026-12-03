@@ -391,8 +391,9 @@ export function isNativeModelControlCandidate(element: Element): boolean {
     return false;
   }
   if (
-    element.getAttribute("data-codex-intelligence-trigger") === "true" &&
-    element.getAttribute("data-composer-navigation-target") === "reasoning"
+    element.getAttribute("data-composer-navigation-target") === "reasoning" &&
+    (element.getAttribute("data-codex-intelligence-trigger") === "true" ||
+      element.hasAttribute("data-selected-reasoning-effort"))
   ) {
     return true;
   }

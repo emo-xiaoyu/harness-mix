@@ -205,7 +205,11 @@ class LiveSidebarAgentIconRow implements SidebarAgentIconRow {
   render(agent: RendererAgent): void {
     const titleTrigger = this.element.querySelector<HTMLElement>("[data-thread-title-trigger]");
     const title = titleTrigger?.querySelector<HTMLElement>("[data-thread-title]");
-    if (!titleTrigger || !title) {
+    let insertAnchor: Element | null = title ?? null;
+    while (insertAnchor && insertAnchor.parentElement !== titleTrigger) {
+      insertAnchor = insertAnchor.parentElement;
+    }
+    if (!titleTrigger || !title || !insertAnchor) {
       this.clear();
       return;
     }
@@ -235,7 +239,7 @@ class LiveSidebarAgentIconRow implements SidebarAgentIconRow {
     marker.style.flex = "none";
     marker.style.pointerEvents = "none";
     marker.append(createRendererAgentIcon(agent, 14, this.element.ownerDocument));
-    titleTrigger.insertBefore(marker, title);
+    titleTrigger.insertBefore(marker, insertAnchor);
   }
 
   clear(): void {

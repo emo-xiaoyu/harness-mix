@@ -248,6 +248,14 @@ describe("Renderer Agent picker presentation", () => {
         }),
       ),
     ).toBe(true);
+    expect(
+      isNativeModelControlCandidate(
+        element([], true, false, {
+          "data-selected-reasoning-effort": "medium",
+          "data-composer-navigation-target": "reasoning",
+        }),
+      ),
+    ).toBe(true);
     expect(isNativeModelControlCandidate(element([], true, false))).toBe(false);
     expect(isNativeModelControlCandidate(element([], false, true))).toBe(false);
     expect(

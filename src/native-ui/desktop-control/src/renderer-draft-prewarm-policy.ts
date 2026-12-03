@@ -178,6 +178,7 @@ const INSTALL_RENDERER_POLICY_FUNCTION = `function(requestClient, hostId, prewar
   );
 }`;
 const REQUEST_MANAGER_WAIT_TIMEOUT_MS = 60_000;
+const HYDRATED_MANAGER_GRACE_MS = 1_500;
 const REQUEST_MANAGER_POLL_INTERVAL_MS = 25;
 
 function directRendererInstaller(): string {
@@ -190,7 +191,8 @@ function directRendererInstaller(): string {
       selected.manager == null ||
       selected.requestClient == null
     ) {
-      throw new Error('Renderer request manager is ambiguous');
+      const hydrated = typeof document !== 'undefined' && document.querySelector('[data-codex-composer-root]') !== null;
+      throw new Error(hydrated ? 'Renderer request manager is ambiguous (hydrated)' : 'Renderer request manager is ambiguous');
     }
     if (selected.prewarmedThreadManager == null) {
       throw new Error('Renderer prewarmed Thread manager is unavailable');
@@ -224,7 +226,8 @@ async function waitForDraftPrewarmPolicy(
   evaluate: (expression: string) => Promise<unknown>,
   expression: string,
 ): Promise<RendererDraftPrewarmPolicyStatus> {
-  const deadline = Date.now() + REQUEST_MANAGER_WAIT_TIMEOUT_MS;
+  let deadline = Date.now() + REQUEST_MANAGER_WAIT_TIMEOUT_MS;
+  let hydratedDeadlineApplied = false;
   while (true) {
     try {
       const value = await evaluate(expression);
@@ -234,6 +237,10 @@ async function waitForDraftPrewarmPolicy(
       return value as unknown as RendererDraftPrewarmPolicyStatus;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (!hydratedDeadlineApplied && message.includes("(hydrated)")) {
+        hydratedDeadlineApplied = true;
+        deadline = Math.min(deadline, Date.now() + HYDRATED_MANAGER_GRACE_MS);
+      }
       const remaining = deadline - Date.now();
       if (!message.includes("Renderer request manager is ambiguous") || remaining <= 0) throw error;
       await new Promise<void>((resolve) => {
