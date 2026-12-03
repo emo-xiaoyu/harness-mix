@@ -14,6 +14,9 @@ module.exports = piFamily({
   aliases: ['omp', 'oh-my-pi'],
   permissionModes: OMP_APPROVAL_MODES,
   permissionLaunchArgs: ompPermissionLaunchArgs,
+  sessionLaunchArgs: (thread) => (thread.restore && (thread.nativeSessionFile || thread.nativeSessionId)
+    ? ['--resume', thread.nativeSessionFile || thread.nativeSessionId]
+    : []),
 });
 module.exports.manifest.integrations = {
   mcp: false,

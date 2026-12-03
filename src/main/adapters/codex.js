@@ -525,7 +525,8 @@ function create() {
 
     async inspect() {
       const result = await new Promise((resolve) => {
-        const { command, args } = cliSpawn('codex', ['--version']);
+        const executable = process.env.HARNESS_MIX_CODEX_EXECUTABLE || process.env.HARNESSMIX_STOCK_CODEX_PATH;
+        const { command, args } = executable ? { command: executable, args: ['--version'] } : cliSpawn('codex', ['--version']);
         execFile(command, args, { windowsHide: true }, (error, stdout) => resolve({ error, stdout }));
       });
       return result.error

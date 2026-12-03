@@ -135,7 +135,7 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
   // 9. Describe
   const desc = await adapter.describe();
   assert.ok(Array.isArray(desc.models));
-  assert.equal(desc.thinkingLevels.length, 3);
+  assert.equal(desc.thinkingLevels.length, 4);
   assert.equal(desc.permissionModes.length, 3);
 
   // 10. Fork session
@@ -682,7 +682,61 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
   assert.equal(quotaRuns, 3);
   antigravity.resetAntigravityQuotaCooldown();
 
-  console.log('antigravity adapter: manifest, models catalog, usage projection, quota/credits, prompt formatting, image attachments, session lifecycle, model switching, describe, fork, step merging, turn pruning, system proxy passthrough, PAC/env-gap fill, and quota failure cooldown passed');
+  // 23. Custom models from settings.json, xhigh/max effort parsing, and modelProvider diagnostic
+  const xhighModels = parseModelsOutput('gemini-4-pro-xhigh\tGemini 4 Pro (XHigh)\ngemini-4-pro-max\tGemini 4 Pro (Max)\n');
+  assert.equal(xhighModels.length, 1);
+  assert.deepEqual(xhighModels[0].efforts.map(e => e.id), ['xhigh', 'max']);
+  assert.equal(xhighModels[0].defaultEffort, 'max');
+
+  assert.deepEqual(
+    antigravity.parseSettingsCustomModels({
+      model: 'magpie/x',
+      modelProvider: '',
+      customModels: { 'magpie/auto/glm-5.2': { modelName: 'auto/glm-5.2' } },
+    }),
+    [],
+  );
+
+  const customModels = antigravity.parseSettingsCustomModels({
+    model: 'magpie/codex/gpt-6.1-sol',
+    modelProvider: 'gemini',
+    customModels: {
+      'magpie/codex/gpt-6.1-sol': { apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', modelName: 'codex/gpt-6.1-sol' },
+      'magpie/auto/glm-5.3': { apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', modelName: 'auto/glm-5.3' },
+    },
+  });
+  assert.equal(customModels.length, 2);
+  assert.equal(customModels[0].id, 'magpie/codex/gpt-6.1-sol');
+  assert.equal(customModels[0].name, 'codex/gpt-6.1-sol');
+  assert.equal(customModels[0].provider, 'openai');
+  assert.equal(customModels[1].provider, 'zai');
+
+  let modelRuns = 0;
+  const singleFlightAdapter = create(() => {}, {
+    execRunner: (_bin, _args, _opts, cb) => {
+      modelRuns += 1;
+      setTimeout(() => cb(null, 'gemini-4-neon-high\tGemini 4 Neon (High)\n'), 25);
+    },
+  });
+  const [d1, d2, d3] = await Promise.all([
+    singleFlightAdapter.describe(),
+    singleFlightAdapter.describe(),
+    singleFlightAdapter.describe(),
+  ]);
+  assert.equal(modelRuns, 1);
+  assert.equal(d1.models[0].id, 'gemini-4-neon');
+  assert.equal(d2.models[0].id, 'gemini-4-neon');
+  assert.equal(d3.models[0].id, 'gemini-4-neon');
+
+  const mergedCatalog = antigravity.mergeModels([{ id: 'magpie/codex/gpt-6.1-sol', name: 'CLI Preferred' }], customModels);
+  assert.equal(mergedCatalog.length, 2);
+  assert.equal(mergedCatalog[0].name, 'CLI Preferred');
+
+  assert.ok(antigravity.antigravitySettingsDiagnostic({ modelProvider: 'gemini' }, {}).includes('GEMINI_API_KEY'));
+  assert.equal(antigravity.antigravitySettingsDiagnostic({ modelProvider: 'gemini' }, { GEMINI_API_KEY: 'set' }), '');
+  assert.equal(antigravity.antigravitySettingsDiagnostic({ modelProvider: '' }, {}), '');
+
+  console.log('antigravity adapter: manifest, models catalog, custom settings models, usage projection, quota/credits, prompt formatting, image attachments, session lifecycle, model switching, describe, fork, step merging, turn pruning, system proxy passthrough, PAC/env-gap fill, and quota failure cooldown passed');
 })().catch((err) => {
   console.error(err);
   process.exitCode = 1;

@@ -59,16 +59,16 @@ const HARNESS_AUTH_INFO = {
   codex: { name: 'Codex', plan: 'OpenAI / Codex Desktop', label: 'Codex Desktop 内置登录', loginCommand: 'codex login', configHint: 'Codex 官方桌面客户端内置登录状态' },
   'claude-code': { name: 'Claude Code', plan: 'Anthropic Claude', label: 'Claude Code 授权', loginCommand: 'claude login', configHint: '~/.claude.json 或环境变量 ANTHROPIC_API_KEY' },
   'deepseek-harness': { name: 'DeepSeek Harness', plan: 'DeepSeek API', label: 'DeepSeek API Key', loginCommand: null, configHint: '环境变量 DEEPSEEK_API_KEY' },
-  antigravity: { name: 'Antigravity CLI', plan: 'Google Gemini', label: 'Google Cloud ADC 认证', loginCommand: 'gcloud auth application-default login', configHint: 'Google Application Default Credentials (ADC) 或 gcloud 认证' },
+  antigravity: { name: 'Antigravity CLI', plan: 'Google Gemini', label: 'Antigravity OAuth 认证', loginCommand: 'agy', configHint: '终端运行 agy 完成 Google OAuth 登录' },
   pi: { name: 'Pi', plan: 'Pi Multi-Provider', label: 'Pi 模型凭据配置', loginCommand: null, configHint: '~/.pi/agent/settings.json 或各模型提供商 API Key' },
   omp: { name: 'Oh My Pi', plan: 'Oh My Pi', label: 'OMP 模型凭据配置', loginCommand: null, configHint: '~/.omp/ 配置文件或各 Provider API 密钥' },
-  grok: { name: 'Grok', plan: 'xAI Grok', label: 'xAI API Key', loginCommand: null, configHint: '环境变量 XAI_API_KEY' },
+  grok: { name: 'Grok', plan: 'xAI Grok', label: 'Grok 账号认证', loginCommand: 'grok login', configHint: '命令行 grok login 或环境变量 XAI_API_KEY' },
   opencode: { name: 'OpenCode', plan: 'OpenCode Providers', label: 'OpenCode Provider 配置', loginCommand: null, configHint: '~/.opencode/ 配置文件' },
   openclaw: { name: 'OpenClaw', plan: 'OpenClaw Gateway', label: 'OpenClaw Token 认证', loginCommand: null, configHint: '环境变量 OPENCLAW_TOKEN 或 gateway.auth 配置' },
   'kiro-cli': { name: 'Kiro', plan: 'AWS / Kiro CLI', label: 'Kiro CLI 授权', loginCommand: 'kiro auth login', configHint: '命令行 kiro auth login 或 ~/.kiro/ 目录' },
   'cursor-cli': { name: 'Cursor', plan: 'Cursor Account', label: 'Cursor 账号认证', loginCommand: 'cursor-cli auth login', configHint: 'Cursor 客户端或 cursor-cli auth 登录' },
   qoder: { name: 'Qoder', plan: 'Qoder AI', label: 'Qoder CLI 认证', loginCommand: 'qoder auth login', configHint: '命令行 qoder auth login 或 ~/.qoder/ 配置' },
-  codebuddy: { name: 'CodeBuddy', plan: 'CodeBuddy AI', label: 'CodeBuddy 凭据', loginCommand: null, configHint: 'CodeBuddy 客户端或环境变量配置' },
+  codebuddy: { name: 'CodeBuddy', plan: 'CodeBuddy AI', label: 'CodeBuddy 账号认证', loginCommand: 'codebuddy login', configHint: '命令行 codebuddy login 或客户端登录' },
   hermes: { name: 'Hermes', plan: 'Nous Hermes', label: 'Hermes Agent 配置', loginCommand: null, configHint: '~/.hermes/ 配置文件或各模型 API Key' },
   zcode: { name: 'ZCode', plan: 'ZCode AI', label: 'ZCode 账号与配置', loginCommand: null, configHint: 'ZCode 客户端或配置文件' },
   trae: { name: 'Trae', plan: 'Trae AI', label: 'Trae 账号与配置', loginCommand: null, configHint: 'Trae 客户端登录状态' },
@@ -291,6 +291,7 @@ class NativeProtocol {
     this.queueNotifications = new Map(); // response-first queue notifications, coalesced per thread
     this.queueStarts = new Set();   // queued submission ids currently being accepted by a native harness
     this.closed = false;
+    this.inspecting = new Map();
     this.turnDiffs = new Map(); // `${threadId}\0${turnId}` -> last pushed diff text (dedupe)
     this.unsubscribe = runtime.core.subscribe(({ event, projected }) => this.onCore(event, projected));
     // Host 侧新建的线程（协作子任务等）也要通知 Desktop 侧栏，与 thread/start 同一契约
@@ -409,50 +410,57 @@ class NativeProtocol {
     const local = ALIASES[id] || id;
     if (!this.runtime.adapters.has(local)) return { status: 'notInstalled', error: { code: 'UNSUPPORTED', message: `Harness Mix has no adapter for ${id}`, retryable: false } };
     if (!this.runtime.status[local]?.available) return { status: 'unavailable', error: { code: 'UNAVAILABLE', message: this.runtime.status[local]?.detail || 'Harness unavailable', retryable: true } };
-    try {
-      let catalog = await this.runtime.describe(local);
-      if (catalog.models === null) {
-        const adapter = this.runtime.adapters.get(local);
-        const probe = await adapter.open({ thread: { cwd: os.tmpdir(), nativeSessionId: randomUUID(), options: {} }, emit: () => {}, diagnostic: () => {} });
-        try { catalog = await adapter.describeFor(probe); this.runtime.catalogs.set(local, catalog); }
-        finally { await adapter.close(probe); }
-      }
-      const thinkingOptions = (catalog.thinkingLevels || []).map(x => ({ id: x.id, label: x.label || x.id }));
-      const levelId = entry => (typeof entry === 'string' ? entry : entry?.id);
-      // 模型级 efforts（Claude/DSH/OpenCode 按模型声明）并入全局档位表（共享契约要求 supported ⊆ thinkingOptions）
-      for (const sourceModel of catalog.models || []) {
-        for (const entry of sourceModel.efforts || []) {
-          const id = levelId(entry);
-          if (id && !thinkingOptions.some(o => o.id === id)) {
-            thinkingOptions.push({ id, label: (typeof entry === 'object' && entry?.label) || id });
+    if (this.inspecting.has(local)) return this.inspecting.get(local);
+    const pending = (async () => {
+      try {
+        let catalog = await this.runtime.describe(local);
+        if (catalog.models === null) {
+          const adapter = this.runtime.adapters.get(local);
+          const probe = await adapter.open({ thread: { cwd: os.tmpdir(), nativeSessionId: randomUUID(), options: {} }, emit: () => {}, diagnostic: () => {} });
+          try { catalog = await adapter.describeFor(probe); this.runtime.catalogs.set(local, catalog); }
+          finally { await adapter.close(probe); }
+        }
+        const thinkingOptions = (catalog.thinkingLevels || []).map(x => ({ id: x.id, label: x.label || x.id }));
+        const levelId = entry => (typeof entry === 'string' ? entry : entry?.id);
+        // 模型级 efforts（Claude/DSH/OpenCode 按模型声明）并入全局档位表（共享契约要求 supported ⊆ thinkingOptions）
+        for (const sourceModel of catalog.models || []) {
+          for (const entry of sourceModel.efforts || []) {
+            const id = levelId(entry);
+            if (id && !thinkingOptions.some(o => o.id === id)) {
+              thinkingOptions.push({ id, label: (typeof entry === 'object' && entry?.label) || id });
+            }
           }
         }
+        // adapter 可在 thinkingLevels 某一项上声明 default: true（如 Antigravity 的 high），
+        // 作为该 Harness 的安全预选档；未声明则不预选，由原生会话自身默认档生效。
+        const defaultThinking = (catalog.thinkingLevels || []).find(x => x.default === true)?.id;
+        const thinkingIds = thinkingOptions.map(o => o.id);
+        const sourceModels = catalog.models || [];
+        const models = sourceModels.map(m => {
+          // 模型显式声明了 efforts（含空数组）以模型为准；未声明则适用全部全局档位
+          const supported = Array.isArray(m.efforts)
+            ? m.efforts.map(levelId).filter(id => id && thinkingIds.includes(id))
+            : thinkingIds;
+          return { ref: modelRef(m), label: m.name || m.id,
+            ...(supported.length ? { supportedThinkingOptionIds: supported } : {}) };
+        });
+        // The renderer draft flow requires a default model for its initial selection.
+        const defaultSource = sourceModels.find(m => m && m.isDefault === true) || sourceModels[0];
+        const result = { status: 'ready', catalog: { models, ...(defaultSource ? { defaultModel: modelRef(defaultSource) } : {}), thinkingOptions,
+          ...(defaultThinking ? { defaultThinkingOptionId: defaultThinking } : {}) }, capabilities: this.capabilities(local, catalog) };
+        if (catalog.permissionModes?.length) result.permissionModes = { modes: catalog.permissionModes.map(m => ({ id: m.id, label: m.label || m.name || m.id, ...((m.description || m.hint) ? { description: m.description || m.hint } : {}), ...(m.dangerous ? { dangerous: true } : {}) })), defaultModeId: catalog.permissionModes.find(m => m.default)?.id || catalog.permissionModes[0].id };
+        return result;
+      } catch (error) {
+        // A harness binary that exited mid-probe is deterministic misconfiguration:
+        // retrying immediately would re-spawn it (possibly a full GUI) in a loop.
+        // The renderer only keeps polling agents whose error is retryable.
+        return { status: 'error', error: { code: 'INSPECTION_FAILED', message: error.message, retryable: !error.harnessExited } };
       }
-      // adapter 可在 thinkingLevels 某一项上声明 default: true（如 Antigravity 的 high），
-      // 作为该 Harness 的安全预选档；未声明则不预选，由原生会话自身默认档生效。
-      const defaultThinking = (catalog.thinkingLevels || []).find(x => x.default === true)?.id;
-      const thinkingIds = thinkingOptions.map(o => o.id);
-      const sourceModels = catalog.models || [];
-      const models = sourceModels.map(m => {
-        // 模型显式声明了 efforts（含空数组）以模型为准；未声明则适用全部全局档位
-        const supported = Array.isArray(m.efforts)
-          ? m.efforts.map(levelId).filter(id => id && thinkingIds.includes(id))
-          : thinkingIds;
-        return { ref: modelRef(m), label: m.name || m.id,
-          ...(supported.length ? { supportedThinkingOptionIds: supported } : {}) };
-      });
-      // The renderer draft flow requires a default model for its initial selection.
-      const defaultSource = sourceModels.find(m => m && m.isDefault === true) || sourceModels[0];
-      const result = { status: 'ready', catalog: { models, ...(defaultSource ? { defaultModel: modelRef(defaultSource) } : {}), thinkingOptions,
-        ...(defaultThinking ? { defaultThinkingOptionId: defaultThinking } : {}) }, capabilities: this.capabilities(local, catalog) };
-      if (catalog.permissionModes?.length) result.permissionModes = { modes: catalog.permissionModes.map(m => ({ id: m.id, label: m.label || m.name || m.id, ...((m.description || m.hint) ? { description: m.description || m.hint } : {}), ...(m.dangerous ? { dangerous: true } : {}) })), defaultModeId: catalog.permissionModes.find(m => m.default)?.id || catalog.permissionModes[0].id };
-      return result;
-    } catch (error) {
-      // A harness binary that exited mid-probe is deterministic misconfiguration:
-      // retrying immediately would re-spawn it (possibly a full GUI) in a loop.
-      // The renderer only keeps polling agents whose error is retryable.
-      return { status: 'error', error: { code: 'INSPECTION_FAILED', message: error.message, retryable: !error.harnessExited } };
-    }
+    })().finally(() => {
+      this.inspecting.delete(local);
+    });
+    this.inspecting.set(local, pending);
+    return pending;
   }
   configuration(thread) {
     const catalogEntry = this.runtime.catalogs?.get(thread.harnessId);

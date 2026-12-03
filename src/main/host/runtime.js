@@ -60,6 +60,7 @@ class HostRuntime {
     // 即按超时结算，让 UI 停转、审查快照收尾。等待用户审批的回合属合法静默。
     this.turnActivity = new Map();
     this.nativeSubagentSync = new Map();
+    this.describing = new Map();
     this.stuckTurnMs = stuckTurnMs;
     this.delegationTimeoutMs = delegationTimeoutMs;
     this.watchdogTimer = setInterval(() => this.#sweepStuckTurns(), stuckSweepMs);
@@ -137,15 +138,24 @@ class HostRuntime {
 
   subscribe(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
 
-  /** 各 Harness 原生目录探测（模型/思考档位/权限模式），结果缓存 */
+  /** 各 Harness 原生目录探测（模型/思考档位/权限模式），结果缓存并去重并发探测 */
   async describe(harnessId) {
     if (this.catalogs.has(harnessId)) return this.catalogs.get(harnessId);
-    const adapter = this.#requireAdapter(harnessId);
-    if (typeof adapter.describe !== "function") throw new Error(`${adapter.manifest.name} 未提供目录探测`);
-    const session = [...this.sessions.values()].find(s => s.adapter === adapter);
-    const catalog = session && adapter.describeFor ? await adapter.describeFor(session) : await adapter.describe();
-    this.catalogs.set(harnessId, catalog);
-    return catalog;
+    if (this.describing.has(harnessId)) return this.describing.get(harnessId);
+    const pending = (async () => {
+      const adapter = this.#requireAdapter(harnessId);
+      if (typeof adapter.describe !== "function") throw new Error(`${adapter.manifest.name} 未提供目录探测`);
+      const session = [...this.sessions.values()].find(s => s.adapter === adapter);
+      const catalog = session && adapter.describeFor ? await adapter.describeFor(session) : await adapter.describe();
+      if (!this.catalogs.has(harnessId) || catalog?.models === null || (Array.isArray(catalog?.models) && catalog.models.length > 0)) {
+        this.catalogs.set(harnessId, catalog);
+      }
+      return this.catalogs.get(harnessId) ?? catalog;
+    })().finally(() => {
+      this.describing.delete(harnessId);
+    });
+    this.describing.set(harnessId, pending);
+    return pending;
   }
 
   getCapabilities(harnessId) {

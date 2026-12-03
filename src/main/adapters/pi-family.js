@@ -91,7 +91,7 @@ function ompPermissionLaunchArgs(mode) {
  * 会话/模型/工具/权限都由原生程序维护，这里只做事件投影。
  * @param {{ id: string, name: string, icon: string, bin: string, packageHint: string, aliases?: string[] }} options
  */
-function piFamily({ id, name, icon, bin, packageHint, aliases, permissionModes = PI_PERMISSION_MODES, permissionLaunchArgs = piPermissionLaunchArgs }) {
+function piFamily({ id, name, icon, bin, packageHint, aliases, permissionModes = PI_PERMISSION_MODES, permissionLaunchArgs = piPermissionLaunchArgs, sessionLaunchArgs }) {
   const manifest = {
     id,
     name,
@@ -142,9 +142,11 @@ function piFamily({ id, name, icon, bin, packageHint, aliases, permissionModes =
       },
 
       async open({ thread, emit: emitEvent, diagnostic, collaboration }) {
-        const args = thread.restore && thread.nativeSessionFile
-          ? ['--session', thread.nativeSessionFile]
-          : ["--session-id", thread.nativeSessionId, "--name", sanitizeName(thread.title)];
+        const args = typeof sessionLaunchArgs === 'function'
+          ? sessionLaunchArgs(thread)
+          : (thread.restore && thread.nativeSessionFile
+            ? ['--session', thread.nativeSessionFile]
+            : ["--session-id", thread.nativeSessionId, "--name", sanitizeName(thread.title)]);
         // 权限模式只在该原生 CLI 真正支持的旗标集内映射（Pi 项目信任 vs OMP --approval-mode）
         args.push(...permissionLaunchArgs(thread.options?.permissionMode));
         const process = spawnProcess(args, thread.cwd, {

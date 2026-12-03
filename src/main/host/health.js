@@ -58,14 +58,16 @@ class HealthCenter {
     return [...this.runtime.adapters.values()].map(adapter => {
       const status = this.runtime.status[adapter.manifest.id] ?? {};
       const capabilities = adapter.manifest.capabilities ?? {};
+      const integrations = adapter.manifest.integrations ?? capabilities.integrations ?? {};
       return {
         id: adapter.manifest.id,
         name: adapter.manifest.name,
+        maintenance: adapter.manifest.maintenance ?? 'active',
         available: status.available === true,
         detail: typeof status.detail === 'string' ? status.detail : null,
         collaborationLead: capabilities.collaborationTools === true,
-        mcp: capabilities.integrations?.mcp === true,
-        skills: capabilities.integrations?.skills === true,
+        mcp: integrations.mcp === true,
+        skills: Boolean(integrations.skills),
         openThreads: this.runtime.threads.filter(thread => thread.harnessId === adapter.manifest.id).length,
       };
     });

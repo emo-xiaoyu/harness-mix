@@ -47,9 +47,11 @@ const EFFORT_LABELS = {
   low: 'Low',
   medium: 'Medium',
   high: 'High',
+  xhigh: 'XHigh',
+  max: 'Max',
 };
-const EFFORT_SUFFIX_PATTERN = /^(?<base>.+)-(?<effort>low|medium|high)$/u;
-const EFFORT_LABEL_SUFFIX_PATTERN = /\s*\((?:low|medium|high)\)$/iu;
+const EFFORT_SUFFIX_PATTERN = /^(?<base>.+)-(?<effort>low|medium|high|xhigh|max)$/u;
+const EFFORT_LABEL_SUFFIX_PATTERN = /\s*\((?:low|medium|high|xhigh|max)\)$/iu;
 const ANTIGRAVITY_RESULT_DRAIN_MS = 250;
 const ANTIGRAVITY_RESULT_DRAIN_MAX_MS = 10_000;
 // agy（1.2.x 起）偶发返回 status=SUCCESS 但 response 为空、且全程没有任何
@@ -118,7 +120,7 @@ function parseModelsOutput(output) {
     if (/claude/i.test(entry.id)) provider = 'anthropic';
     else if (/gpt|openai/i.test(entry.id)) provider = 'openai';
 
-    const order = ['low', 'medium', 'high'];
+    const order = ['low', 'medium', 'high', 'xhigh', 'max'];
     entry.efforts.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
 
     models.push({
@@ -131,6 +133,93 @@ function parseModelsOutput(output) {
     });
   }
   return models;
+}
+
+function inferModelProvider(modelId, apiProvider) {
+  if (/claude/i.test(modelId)) return 'anthropic';
+  if (/gpt|openai|codex/i.test(modelId)) return 'openai';
+  if (/grok/i.test(modelId)) return 'xai';
+  if (/glm/i.test(modelId)) return 'zai';
+  if (/kimi/i.test(modelId)) return 'moonshot';
+  if (/minimax/i.test(modelId)) return 'minimax';
+  if (typeof apiProvider === 'string' && /anthropic/i.test(apiProvider)) return 'anthropic';
+  if (typeof apiProvider === 'string' && /openai/i.test(apiProvider)) return 'openai';
+  return 'google';
+}
+
+// 仅读取 ~/.gemini/antigravity-cli/settings.json 中的非敏感模型目录字段
+// （model / modelProvider / customModelsConfig.customModels 的 id 与名称），不读取任何密钥。
+function readAntigravitySettings(homedir = os.homedir()) {
+  try {
+    const file = path.join(homedir, '.gemini', 'antigravity-cli', 'settings.json');
+    if (!fs.existsSync(file)) return null;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!raw || typeof raw !== 'object') return null;
+    const customModels = raw.customModelsConfig && typeof raw.customModelsConfig === 'object'
+      ? raw.customModelsConfig.customModels
+      : null;
+    return {
+      model: typeof raw.model === 'string' ? raw.model.trim() : '',
+      modelProvider: typeof raw.modelProvider === 'string' ? raw.modelProvider.trim() : '',
+      customModels: customModels && typeof customModels === 'object' ? customModels : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function parseSettingsCustomModels(settings) {
+  if (!settings || typeof settings !== 'object' || !settings.modelProvider) return [];
+  const models = [];
+  const seen = new Set();
+  const entries = settings.customModels && typeof settings.customModels === 'object'
+    ? Object.entries(settings.customModels)
+    : [];
+  for (const [id, spec] of entries) {
+    const cleanId = String(id || '').trim();
+    if (!cleanId || seen.has(cleanId)) continue;
+    seen.add(cleanId);
+    const label = (spec && typeof spec === 'object' && typeof spec.modelName === 'string' && spec.modelName.trim())
+      ? spec.modelName.trim()
+      : cleanId;
+    models.push({
+      id: cleanId,
+      name: label,
+      provider: inferModelProvider(cleanId, spec?.apiProvider),
+      efforts: [],
+      defaultEffort: 'high',
+      contextWindow: resolveContextWindow(cleanId),
+    });
+  }
+  if (settings.model && !seen.has(settings.model)) {
+    models.unshift({
+      id: settings.model,
+      name: settings.model,
+      provider: inferModelProvider(settings.model),
+      efforts: [],
+      defaultEffort: 'high',
+      contextWindow: resolveContextWindow(settings.model),
+    });
+  }
+  return models;
+}
+
+function mergeModels(cliModels, customModels) {
+  const merged = [];
+  const seen = new Set();
+  for (const model of [...(cliModels || []), ...(customModels || [])]) {
+    if (!model?.id || seen.has(model.id)) continue;
+    seen.add(model.id);
+    merged.push(model);
+  }
+  return merged;
+}
+
+function antigravitySettingsDiagnostic(settings, env = process.env) {
+  if (settings?.modelProvider === 'gemini' && !env?.GEMINI_API_KEY) {
+    return 'settings.json 中 modelProvider="gemini" 但未设置 GEMINI_API_KEY（可设置该环境变量或移除 modelProvider 使用默认后端）';
+  }
+  return '';
 }
 
 function resolveContextWindow(modelId) {
@@ -829,7 +918,32 @@ class QuestionBridge {
 function create(emit, options = {}) {
   let cachedQuota = null;
   let quotaPromise = null;
+  let cachedModels = null;
+  let modelsPromise = null;
   const spawnProcess = options.spawnProcess || spawn;
+  const execRunner = options.execRunner || execFile;
+  const loadModels = async () => {
+    if (modelsPromise) return modelsPromise;
+    modelsPromise = (async () => {
+      const bin = resolveExecutable();
+      const env = await agyChildEnv();
+      const stdout = await new Promise((resolve) => {
+        execRunner(bin, ['models'], { env, windowsHide: true, timeout: 30000 }, (error, out) => {
+          if (error) return resolve('');
+          resolve(out);
+        });
+      });
+      const cliModels = parseModelsOutput(stdout);
+      if (cliModels.length) {
+        cachedModels = cliModels;
+        return cliModels;
+      }
+      return cachedModels || parseSettingsCustomModels(readAntigravitySettings());
+    })().finally(() => {
+      modelsPromise = null;
+    });
+    return modelsPromise;
+  };
   const resultDrainMs = positiveDuration(
     options.resultDrainMs ?? process.env.HARNESS_MIX_ANTIGRAVITY_RESULT_DRAIN_MS,
     ANTIGRAVITY_RESULT_DRAIN_MS,
@@ -861,7 +975,9 @@ function create(emit, options = {}) {
             resolve({ available: false, detail: '未找到 Antigravity CLI（agy）' });
           } else {
             if (!cachedQuota) fetchAntigravityQuota().then((q) => { if (q) cachedQuota = q; }).catch(() => {});
-            resolve({ available: true, detail: `agy ${String(stdout).trim()}` });
+            const versionText = `agy ${String(stdout).trim()}`;
+            const warning = antigravitySettingsDiagnostic(readAntigravitySettings());
+            resolve({ available: true, detail: warning ? `${versionText}（${warning}）` : versionText });
           }
         });
       });
@@ -871,11 +987,11 @@ function create(emit, options = {}) {
       // Do not start a second agy process while a real turn may be starting.
       // Quota is loaded only by the explicit account/usage refresh path below.
       await restoreLegacyClipboardAttachments(thread);
-      const model = thread.options?.model ?? { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', provider: 'google' };
+      const model = thread.options?.model ?? { id: 'gemini-4-neon', name: 'Gemini 4 Neon', provider: 'google' };
       const thinkingLevel = thread.options?.thinking ?? 'high';
       const permissionMode = thread.options?.permissionMode ?? 'default';
       const session = {
-        nativeSessionId: thread.nativeSessionId || null,
+        nativeSessionId: thread.restore ? (thread.nativeSessionId || null) : null,
         cwd: thread.cwd,
         model,
         thinkingLevel,
@@ -1326,18 +1442,16 @@ function create(emit, options = {}) {
     },
 
     async listModelsFor(_session) {
-      const bin = resolveExecutable();
-      const env = await agyChildEnv();
-      return new Promise((resolve) => {
-        execFile(bin, ['models'], { env, windowsHide: true, timeout: 20000 }, (error, stdout) => {
-          if (error) return resolve([]);
-          resolve(parseModelsOutput(stdout));
-        });
-      });
+      return loadModels();
     },
 
     async setModel(session, model) {
-      session.model = { id: model.id, name: model.name || model.id, provider: model.provider || 'google' };
+      session.model = {
+        id: model.id,
+        name: model.name || model.id,
+        provider: model.provider || 'google',
+        ...(Array.isArray(model.efforts) ? { efforts: model.efforts } : {}),
+      };
       return session.model;
     },
 
@@ -1354,20 +1468,13 @@ function create(emit, options = {}) {
     },
 
     async describe() {
-      const bin = resolveExecutable();
-      const env = await agyChildEnv();
-      const stdout = await new Promise((resolve) => {
-        execFile(bin, ['models'], { env, windowsHide: true, timeout: 20000 }, (error, out) => {
-          if (error) return resolve('');
-          resolve(out);
-        });
-      });
-      const models = parseModelsOutput(stdout);
+      const models = await loadModels();
       return {
         models,
         thinkingLevels: [
           // default: true 是 adapter 的显式声明：该 Harness 的思考档位可在 UI 选择，
           // 且默认档与 open() 的回退值（'high'）一致——协议层据此下发可选集合。
+          { id: 'xhigh', label: 'XHigh' },
           { id: 'high', label: 'High', default: true },
           { id: 'medium', label: 'Medium' },
           { id: 'low', label: 'Low' },
@@ -1394,7 +1501,7 @@ function create(emit, options = {}) {
         await cloneDatabase(sourceId, derivedId, retainedTurnsCount);
         await cloneBrain(sourceId, derivedId);
       }
-      const model = source.model || { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', provider: 'google' };
+      const model = source.model || { id: 'gemini-4-neon', name: 'Gemini 4 Neon', provider: 'google' };
       const session = {
         nativeSessionId: derivedId,
         cwd: source.cwd,
@@ -1449,6 +1556,9 @@ module.exports = {
   manifest,
   create,
   parseModelsOutput,
+  parseSettingsCustomModels,
+  mergeModels,
+  antigravitySettingsDiagnostic,
   parseUsage,
   formatAntigravityResultError,
   modelSupportsEffort,
