@@ -2,6 +2,11 @@
 
 入口：右上角「Harness 管理」、左下角设置，或 `Ctrl+,`。
 
+## 维护分层说明
+
+- **主力持续维护（6 个）**：Antigravity、DeepSeek Harness、Claude Code、Pi、Oh My Pi、Codex CLI — 持续跟进上游新版本与新协议特性。
+- **兼容保留·版本冻结（12 个）**：OpenCode、Grok、OpenClaw、Hermes、CodeBuddy、Kiro CLI、Cursor CLI、Qoder、ZCode、Trae、Cline、Kimi Code — 仅保留当前已验证兼容基线，后续不做版本升级维护。
+
 ## 连接
 
 按当前适配器注册表检查本机安装状态，包括 CodeBuddy、Kiro CLI 和 Cursor CLI。检测不会发送用户消息；程序可用不等于账号已登录。Kiro/Cursor 提供官方安装链接与刷新检测，不猜测 npm 安装包。

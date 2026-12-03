@@ -112,6 +112,10 @@ Harness Mix 是接入官方 Codex Desktop 原生界面的本地内核。默认�
 ## 原生 Harness 功能支持矩阵
 
 > 💡 **设计原则**：所有能力严格在 Adapter `manifest` 中诚实声明，界面按真实能力渲染，不依靠名称猜测。凭据、模型、工具与权限审批始终由原生 Harness 独立掌控。
+>
+> 🛠️ **维护策略分层**：
+> - **主力持续维护（6 个）**：**Antigravity**、**DeepSeek Harness**、**Claude Code**、**Pi**、**Oh My Pi**、**Codex CLI**（含官方 Codex Desktop 受保护直连路由）——持续跟进上游版本升级与新特性适配。
+> - **兼容保留·版本冻结（12 个）**：**OpenCode**、**Grok**、**OpenClaw**、**Hermes**、**CodeBuddy**、**Kiro CLI**、**Cursor CLI**、**Qoder**、**ZCode**、**Trae**、**Cline**、**Kimi Code**——仅维持当前已验证的兼容基线，后续不再跟进版本升级维护。
 
 | Harness | 原生接入协议 | 流式输出 | 思考推理 | 工具审批 | 用户提问 | 会话恢复/Fork | 图片附件 | 原生 Skills | MCP 扩展 | 原生子代理 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -403,6 +407,10 @@ Theme assets ship with the project and the images use licensed material from thi
 ## Native Harness Support Matrix
 
 > 💡 **Design principle**: every capability is honestly declared in the Adapter `manifest`, and the UI renders from real capabilities instead of guessing from names. Credentials, models, tools and permission approvals always remain under each native Harness's own control.
+>
+> 🛠️ **Maintenance Tiers**:
+> - **Actively Maintained (6)**: **Antigravity**, **DeepSeek Harness**, **Claude Code**, **Pi**, **Oh My Pi**, and **Codex CLI** (alongside the protected official Codex Desktop route) — receive ongoing upstream version upgrades and feature adaptation.
+> - **Compatibility-Only / Version-Frozen (12)**: **OpenCode**, **Grok**, **OpenClaw**, **Hermes**, **CodeBuddy**, **Kiro CLI**, **Cursor CLI**, **Qoder**, **ZCode**, **Trae**, **Cline**, and **Kimi Code** — kept at their verified compatibility baseline without ongoing version upgrades.
 
 | Harness | Native protocol | Streaming | Reasoning | Tool approval | User questions | Resume / Fork | Image attachments | Native Skills | MCP | Native subagents |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |

@@ -9,6 +9,11 @@ Contributor guide for **Harness Mix** — a local kernel that drives native codi
 - Any UI integration must preserve the official Codex request path and behavior. A failure or restart of Harness Mix must not prevent a new default Codex thread or an existing official Codex thread from working. Do not claim native parity from unit tests alone: verify a restarted Desktop and a sequence that uses another Harness, then creates and resumes an official Codex thread.
 - The collaboration CLI (`collaboration-cli.cjs`) and its cwd discovery registry are Harness Mix's own tools and must stay quarantined from official Codex: official Codex threads are never injected with `HARNESS_MIX_*` env vars and never registered in the collaboration registry (`collab-registry/` under the platform data directory). Registry entries hold per-thread keys only; worst-case exposure is impersonating that lead thread's collaboration calls (whitelist, quotas and turn checks still enforced server-side). Never advertise, inject, or auto-run the CLI on official Codex paths.
 
+## Harness Maintenance Policy
+
+- **Actively Maintained Harnesses (6)**: Antigravity (`antigravity`), DeepSeek Harness (`dsh`), Claude Code (`claude`), Pi (`pi`), Oh My Pi (`omp`), and Codex CLI (`codex`, alongside the protected official Codex Desktop route). Only these 6 receive ongoing upstream version upgrades and new feature adaptation.
+- **Frozen / Compatibility-Only Harnesses (12)**: OpenCode, Grok, OpenClaw, Hermes, Qoder, CodeBuddy, ZCode, Trae, Kiro CLI, Cursor CLI, Cline, and Kimi Code — kept at their verified compatibility baseline only; do not proactively upgrade their versions or expand features unless explicitly requested by the user.
+
 ## Project Structure & Module Organization
 
 - `src/main/native/` — native mode: `launcher.js` (desktop activation, leftover sweep, update flow), `updater.js` + `update-state.js` (dual-channel update: git fast-forward / npm registry, lock, rollback), `host.js` (protocol entry, heartbeat, crash reports), `protocol.js` (app-server projection), `process-utils.js` (process-tree termination), `redact.js` (log redaction), `secure-store.js` (DPAPI vault wrapper), `rs/` (Rust workspace: `harness-mix-shim` protocol bridge + kill-on-close job object, `harness-mix-appx` AppX activation, `harness-mix-secret` DPAPI vault), `icons.js` (icon catalog).

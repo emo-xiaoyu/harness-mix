@@ -18,6 +18,9 @@ function validateManifest(manifest) {
   if (typeof manifest.id !== 'string' || !manifest.id) errors.push('manifest.id is required');
   if (typeof manifest.name !== 'string' || !manifest.name) errors.push('manifest.name is required');
   if (manifest.icon != null && typeof manifest.icon !== 'string') errors.push('manifest.icon must be a string');
+  if (manifest.maintenance != null && !['active', 'frozen'].includes(manifest.maintenance)) {
+    errors.push('manifest.maintenance must be active or frozen');
+  }
   if (manifest.integrations != null) {
     const integrations = manifest.integrations;
     if (!integrations || typeof integrations !== 'object' || Array.isArray(integrations)) errors.push('manifest.integrations must be an object');
