@@ -30,7 +30,9 @@ async function readStdin(label) {
 
 async function readTextArgument(value, positionals, label) {
   // 位置参数优先（多段以空格连接），其次显式 `-`，最后缺省回落 stdin
+  if (positionals.length === 1 && positionals[0] === '-') return readStdin(label);
   if (positionals.length) return positionals.join(' ');
+  if (value === '-') return readStdin(label);
   if (value !== undefined && value !== null) return value;
   return readStdin(label);
 }
@@ -42,7 +44,7 @@ async function readPayload(spec, label) {
 
 // 值选项表：选项名 → 是否取值。子命令共用一个命名空间，无冲突。
 const VALUE_OPTIONS = new Set(['format', 'thread', 'url', 'key', 'cwd', 'timeout-ms', 'wait-ms', 'isolation',
-  'team', 'member', 'task-id', 'digest', 'name', 'goal', 'members', 'title', 'desc', 'assignee',
+  'team', 'member', 'task', 'task-id', 'digest', 'name', 'goal', 'members', 'title', 'desc', 'assignee',
   'depends-on', 'retry', 'status', 'result', 'to', 'kind', 'script']);
 
 function tokenize(argv) {
@@ -72,6 +74,7 @@ async function resolveTarget(opts) {
   const envUrl = process.env.HARNESS_MIX_COLLAB_URL;
   const envKey = process.env.HARNESS_MIX_COLLAB_KEY;
   if (envUrl && envKey) return { url: envUrl, key: envKey };
+  if (opts.url && opts.key) return { url: opts.url, key: opts.key };
   if (opts.url || opts.key) fail(3, '--url and --key must be provided together');
   const { entries } = await discoverRegistry({ cwd: opts.cwd });
   if (!entries.length) {

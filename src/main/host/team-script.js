@@ -403,14 +403,15 @@ async function evalStatement(node, scope, api) {
     case 'ForOf': {
       const iterable = await deref(await evaluate(node.iter, scope, api));
       if (!Array.isArray(iterable)) throw new Error('for-of 只能遍历数组');
-      if (iterable.length > MAX_LOOP_ITEMS) throw new Error(`单次循环最多 ${MAX_LOOP_ITEMS} 项`);
-      for (const item of iterable) {
+      const items = [...iterable];
+      if (items.length > MAX_LOOP_ITEMS) throw new Error(`单次循环最多 ${MAX_LOOP_ITEMS} 项`);
+      for (const item of items) {
         api.tick();
         await evalBlock(node.body, { parent: scope, values: new Map([[node.id, await deref(item)]]) }, api);
       }
       return;
     }
-    case 'Return': throw new ReturnSignal(await evaluate(node.argument, scope, api));
+    case 'Return': throw new ReturnSignal(node.argument ? await evaluate(node.argument, scope, api) : null);
     default: throw new Error(`无法执行的语句 ${node.type}`);
   }
 }
@@ -520,7 +521,13 @@ function validateScript(program, resolveMember, { maxTasks = 16 } = {}) {
       resolveMember(memberEntry.value.value);
     }
     for (const [key, value] of Object.entries(node)) {
-      if (key === 'callee') continue;
+      if (key === 'callee') {
+        if (value && typeof value === 'object' && value.type === 'Member') {
+          walk(value.object);
+          if (value.computed) walk(value.property);
+        }
+        continue;
+      }
       if (Array.isArray(value)) value.forEach(walk);
       else if (value && typeof value === 'object' && typeof value.type === 'string') walk(value);
     }

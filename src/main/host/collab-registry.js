@@ -164,7 +164,7 @@ async function discoverRegistry({ cwd, directory = defaultDirectory() } = {}) {
       } catch { loopback = false; }
       if (!loopback) continue;
       for (const [threadId, entry] of Object.entries(bucket)) {
-        if (entry?.key) found.push({ instance: name, url: parsed.url, threadId, ...entry });
+        if (entry?.key) found.push({ ...entry, instance: name, url: parsed.url, threadId });
       }
     } catch {
       // 残缺实例文件跳过

@@ -3,7 +3,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const path = require('node:path');
 const { Store } = require('./store');
-const { redactText } = require('../native/redact');
+const { redact, redactText } = require('../native/redact');
 
 const INTENTS = new Set(['continue', 'execute-plan', 'review', 'reanalyze']);
 const CHECKPOINT_STATES = new Set(['checkpoint-created', 'connecting', 'ready', 'delivering', 'active', 'failed', 'rolled-back', 'cancelled']);

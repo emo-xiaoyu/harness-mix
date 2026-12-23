@@ -1430,6 +1430,7 @@ ${instruction}`;
       // 成员会话可能被并发占用（邮箱投递泵、用户追问、上一回合结算尾部，或 isRunning
       // 已清而 sending 锁未释放的结算窗口）：busy 拒绝等空闲后重试（≤10s），而不是把
       // 「任务正在执行」误判为任务失败（改派/重派紧跟失败结算时尤其容易触发）
+      const priorTurnId = rt.execution.lastTurn(child.id)?.id ?? null;
       let sendDone = false, sendError, sendRetrying = false;
       const dispatchInput = async () => {
         for (let attempt = 0; ; attempt++) {
@@ -1457,14 +1458,20 @@ ${instruction}`;
       const until = Date.now() + timeoutMs;
       let displayedStatus = 'running';
       let turnInactiveSince = null;
-      while (job.status === 'running' && !this.closing && !this.cancelling.has(parent.id) && (rt.execution.isRunning(parent.id) || supervised())) {
+      while (job.status === 'running' && !job.cancelling && !this.closing && !this.cancelling.has(parent.id) && (rt.execution.isRunning(parent.id) || supervised())) {
         // 已删除的 worker 线程：core 回合可能仍呈 running 态（removeThread 不结算回合），
         // 不得据此继续等待，否则作业空转到超时
-        const childRunning = rt.threads.some(t => t.id === child.id) && (rt.execution.isRunning(child.id) || child.reviewPending);
+        const childExists = rt.threads.some(t => t.id === child.id);
+        const currentTurn = childExists ? rt.execution.lastTurn(child.id) : null;
+        const turnStarted = Boolean(currentTurn && currentTurn.id !== priorTurnId);
+        const childRunning = childExists && (rt.execution.isRunning(child.id) || child.reviewPending);
         if (!childRunning) {
-          if (!turnInactiveSince) turnInactiveSince = Date.now();
-          // sendRetrying 期间不按「子回合静默」提前结算：投递还在等成员空闲
-          if (sendDone || (!sendRetrying && Date.now() - turnInactiveSince > 2000)) break;
+          // 原生适配器尚未完成启动/打开（!sendDone && !turnStarted）时不启动 2 秒静默超时，
+          // 否则慢启动适配器会被误判失败或复用旧成员的上一回合结果误标 completed
+          if (sendDone || turnStarted) {
+            if (!turnInactiveSince) turnInactiveSince = Date.now();
+            if (sendDone || (!sendRetrying && Date.now() - turnInactiveSince > 2000)) break;
+          }
         } else {
           turnInactiveSince = null;
         }
@@ -1491,7 +1498,14 @@ ${instruction}`;
       }
       if (sendError) throw sendError;
       const turn = rt.execution.lastTurn(child.id);
-      if (!turn || turn.status === 'error') throw new Error(turn?.error || child.error || 'Subtask failed');
+      if (turn && turn.id !== priorTurnId && turn.status === 'running') {
+        // 监控循环因取消/关机/脱离监管而提前退出时，运行中的子回合绝不得误标 completed
+        job.status = this.closing ? 'interrupted' : 'cancelled';
+        await rt.cancel(child.id).catch(() => {});
+        await this.settleStoppedJob(job);
+        return;
+      }
+      if (!turn || (!sendDone && turn.id === priorTurnId) || turn.status === 'error') throw new Error(turn?.error || child.error || 'Subtask failed');
       job.status = turn.status === 'cancelled' ? 'cancelled' : 'completed';
       const messages = rt.core.getItemsForTurn(turn.id).filter(i => i.type === 'agent_message');
       const finals = messages.filter(i => i.phase === 'final');
@@ -1521,20 +1535,25 @@ ${instruction}`;
         } catch {}
       }
     } catch (error) {
-      if (job.status === 'running') { job.status = 'failed'; job.error = error.message; }
+      const wasRunning = job.status === 'running';
+      if (wasRunning) { job.status = 'failed'; job.error = error.message; }
       if (job.teamId) {
         const team = this.teams.get(job.teamId);
         const member = team?.members.find(entry => entry.id === job.memberId);
         const teamTask = team?.tasks.find(entry => entry.id === job.teamTaskId);
         if (member && member.status !== 'interrupted') member.status = 'ready';
         let retried = false;
-        if (teamTask && teamTask.status === 'in_progress') {
+        if (wasRunning && teamTask && teamTask.status === 'in_progress') {
           // 失败必达：system 通知先进 lead 邮箱，再决定自动重派或落 failed
           retried = await this.retryTeamTask(parent, job, team, member, teamTask, error);
         }
-        if (teamTask && !retried) { teamTask.status = 'failed'; teamTask.result = error.message; teamTask.updatedAt = Date.now(); }
-        if (team && !retried) { this.refreshTeamStatus(team); await this.publishTeam(team, 'task_failed'); this.drainTeamMailbox(team); }
-        if (team && !retried && !job.scriptId) void this.wakeLeadForTask(team, job);
+        if (wasRunning && teamTask && teamTask.status === 'in_progress' && !retried) {
+          teamTask.status = 'failed';
+          teamTask.result = error.message;
+          teamTask.updatedAt = Date.now();
+        }
+        if (wasRunning && team && !retried) { this.refreshTeamStatus(team); await this.publishTeam(team, 'task_failed'); this.drainTeamMailbox(team); }
+        if (wasRunning && team && !retried && !job.scriptId) void this.wakeLeadForTask(team, job);
       }
     }
     finally {
@@ -1562,22 +1581,29 @@ ${instruction}`;
 
   // 失败结算的统一入口：先投 system 通知，再按 retry 预算决定自动重派（同一成员，
   // 复用其会话与工作区，附上次失败原因）或落 failed。返回 true 表示已重新派发。
-  // 重派仍处于同一 lead 回合内（run() 的监管前提），预算只在真正重新派发时消耗。
+  // 重派仍处于同一 lead 回合或运行中的编排脚本内，预算只在真正重新派发时消耗。
   async retryTeamTask(parent, failedJob, team, member, teamTask, error) {
     if (!team || !teamTask || failedJob.status !== 'failed') return false;
     const rt = this.runtime;
     const reason = String(error?.message ?? error ?? 'unknown failure');
     const budget = teamTask.retry;
+    const scriptDriven = Boolean(failedJob.scriptId && team.driver?.id === failedJob.scriptId && team.driver?.status === 'running' && !team.driver?.stop);
     const canRetry = !!budget && budget.used < budget.max && member
-      && !this.closing && !this.cancelling.has(parent.id) && rt.execution.isRunning(parent.id)
+      && !this.closing && !this.cancelling.has(parent.id) && (scriptDriven || rt.execution.isRunning(parent.id))
       && rt.status[member.agent]?.available !== false
       && [...this.jobs.values()].filter(j => j.owner === parent.id && j.status === 'running').length < this.prefs.maxConcurrentSubtasks;
-    this.pushSystemNotice(team, `任务「${teamTask.title}」失败：${reason}${canRetry ? `；将自动重试（第 ${budget.used + 1}/${budget.max} 次）` : budget ? '；重试预算已耗尽' : ''}`, teamTask.id);
+    const retryNote = canRetry
+      ? `；将自动重试（第 ${budget.used + 1}/${budget.max} 次）`
+      : budget
+        ? (budget.used >= budget.max ? '；重试预算已耗尽' : '；当前上下文无法自动重试')
+        : '';
+    this.pushSystemNotice(team, `任务「${teamTask.title}」失败：${reason}${retryNote}`, teamTask.id);
     if (!canRetry) return false;
     budget.used += 1;
     const retryJob = { id: randomUUID(), owner: parent.id, agent: failedJob.agent, turnId: rt.execution.lastTurn(parent.id)?.id,
       status: 'running', task: failedJob.task, isolation: failedJob.isolation,
       ...(failedJob.workspace ? { workspace: failedJob.workspace } : {}),
+      ...(failedJob.scriptId ? { scriptId: failedJob.scriptId } : {}),
       teamId: team.id, memberId: failedJob.memberId, teamTaskId: teamTask.id,
       ...(failedJob.childId && rt.threads.some(t => t.id === failedJob.childId) ? { childId: failedJob.childId } : {}) };
     this.jobs.set(retryJob.id, retryJob);
@@ -1856,6 +1882,8 @@ ${instruction}`;
       if (typeof dep === 'string' && dep) return dep;
       throw new Error('dependsOn 只能引用 task(...) 句柄、其完成结果或任务 id');
     }))];
+    const missingDep = deps.find(id => !team.tasks.some(t => t.id === id));
+    if (missingDep) throw new Error(`dependsOn 引用了不存在的任务 id：${missingDep}`);
     const retryInput = spec?.retry;
     const retry = retryInput && Number.isInteger(retryInput.max) && retryInput.max >= 1 && retryInput.max <= 3 ? { max: retryInput.max, used: 0 } : null;
     const specHash = createHash('sha256').update(JSON.stringify({ title, description, member: member.id, deps, retry })).digest('hex').slice(0, 16);
@@ -1864,6 +1892,10 @@ ${instruction}`;
     if (recorded) {
       if (recorded.kind !== 'task' || recorded.specHash !== specHash) throw new Error(`脚本重放发散：第 ${seq} 个编排原语与 journal 记录不一致；请调整脚本后重新运行`);
       return settledTaskHandle(recorded.summary);
+    }
+    driver.dispatchedCount = (driver.dispatchedCount ?? 0) + 1;
+    if (driver.dispatchedCount > this.prefs.maxSubtasksPerTurn) {
+      throw new Error(`编排脚本运行期超出单回合子任务上限（最多 ${this.prefs.maxSubtasksPerTurn} 个）`);
     }
     let entry = team.tasks.find(t => t.scriptId === driver.id && t.title === title && t.assignee === member.id && t.status !== 'completed');
     if (!entry) {
@@ -1893,11 +1925,32 @@ ${instruction}`;
     const rt = this.runtime;
     const parent = rt.threads.find(t => t.id === team.owner);
     if (!parent) throw new Error('Lead thread missing');
-    // 依赖就绪 + 并发槽位 + 同成员互斥：任一不满足则每 100ms 复查；中断/关机立即退出
+    // 依赖就绪 + 并发槽位 + 同成员互斥：任一不满足则每 100ms 复查；
+    // 依赖失败/丢失时立即级联失败而不是永久死锁；中断/关机立即退出
     for (;;) {
       if (driver.status !== 'running' || driver.stop || this.closing) throw new ScriptInterrupted();
       if (entry.status === 'blocked') {
-        entry.status = entry.dependsOn.every(id => team.tasks.find(t => t.id === id)?.status === 'completed') ? 'pending' : 'blocked';
+        const depTasks = entry.dependsOn.map(id => ({ id, task: team.tasks.find(t => t.id === id) }));
+        const brokenDep = depTasks.find(d => !d.task || d.task.status === 'failed');
+        if (brokenDep) {
+          const depReason = !brokenDep.task
+            ? `前置依赖任务 ${brokenDep.id} 不存在`
+            : `前置依赖任务「${brokenDep.task.title}」已失败`;
+          entry.status = 'failed';
+          entry.result = depReason;
+          entry.updatedAt = Date.now();
+          this.refreshTeamStatus(team);
+          await this.publishTeam(team, 'task_failed');
+          const summary = {
+            taskId: entry.id, title: entry.title, member: member.id, memberName: member.name,
+            status: 'failed', result: depReason, error: depReason, handoff: null,
+          };
+          driver.journal.push({ seq: ctx.seq, kind: 'task', specHash: ctx.specHash, taskId: entry.id, summary });
+          await this.saveTeams();
+          if (driver.pending) driver.pending.delete(handle);
+          return summary;
+        }
+        entry.status = depTasks.every(d => d.task.status === 'completed') ? 'pending' : 'blocked';
       }
       const memberBusy = [...this.jobs.values()].some(j => j.teamId === team.id && j.memberId === member.id && j.status === 'running');
       if (entry.status !== 'blocked' && driver.inFlight < this.prefs.maxConcurrentSubtasks && !memberBusy) break;
@@ -1906,10 +1959,17 @@ ${instruction}`;
     driver.inFlight += 1;
     try {
       await this.dispatchScriptJob(parent, team, member, entry, driver);
-      const job = this.jobs.get(entry.jobId);
-      if (job?.done) await job.done;
+      let awaitedJobId = null;
+      while (entry.jobId && entry.jobId !== awaitedJobId) {
+        awaitedJobId = entry.jobId;
+        const job = this.jobs.get(awaitedJobId);
+        if (job?.done) await job.done;
+        if (driver.status !== 'running' || driver.stop || this.closing) throw new ScriptInterrupted();
+        if (entry.status !== 'in_progress') break;
+      }
       if (driver.status !== 'running' || driver.stop || this.closing) throw new ScriptInterrupted();
       if (entry.status !== 'completed' && entry.status !== 'failed') throw new ScriptInterrupted();
+      const job = this.jobs.get(entry.jobId);
       const summary = {
         taskId: entry.id, title: entry.title, member: member.id, memberName: member.name,
         status: entry.status, result: typeof entry.result === 'string' ? entry.result.slice(0, 48000) : null,
@@ -2013,13 +2073,13 @@ ${instruction}`;
   async cancelOwner(owner, { interrupt = this.interruptOwners.has(owner), teamMembers = true } = {}) {
     const jobs = [...this.jobs.values()].filter(j => j.owner === owner && j.status === 'running' && (teamMembers || !j.teamId));
     if (!jobs.length) return;
-    this.cancelling.add(owner);
+    if (teamMembers) this.cancelling.add(owner);
     try {
       await Promise.race([
         Promise.all(jobs.map(j => this.cancel(j, { interrupt }))),
         new Promise(r => setTimeout(r, 5_000)),
       ]).catch(() => {});
-    } finally { this.cancelling.delete(owner); }
+    } finally { if (teamMembers) this.cancelling.delete(owner); }
   }
   isParticipant(thread, owner) { return thread.id === owner || [...this.jobs.values()].some(j => j.owner === owner && j.childId === thread.id); }
 

@@ -246,15 +246,20 @@ function managedContainerOf(workspace) {
 function assertManagedRoot(workspace) {
   if (!workspace || workspace.mode !== 'worktree') return;
   const root = String(workspace.root || '');
+  const resolvedRoot = path.resolve(root);
   const container = managedContainerOf(workspace);
   if (container) {
-    const normalize = value => value.replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase();
-    if (normalize(root).startsWith(`${normalize(container)}/`)) return;
+    const resolvedContainer = path.resolve(container);
+    const rel = path.relative(
+      process.platform === 'win32' ? resolvedContainer.toLowerCase() : resolvedContainer,
+      process.platform === 'win32' ? resolvedRoot.toLowerCase() : resolvedRoot,
+    );
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return;
     throw new Error(`拒绝删除非受管工作区：${root} 不在 ${container} 内`);
   }
   // No source recorded: fall back to the naming contract (container suffix + uuid-ish id).
-  const parent = path.basename(path.dirname(root));
-  const id = path.basename(root);
+  const parent = path.basename(path.dirname(resolvedRoot));
+  const id = path.basename(resolvedRoot);
   if (!parent.endsWith('-harness-worktrees') || !/^[0-9a-f-]{16,}$/i.test(id)) {
     throw new Error(`拒绝删除非受管工作区：${root} 不符合隔离工作区命名约定`);
   }
@@ -263,12 +268,18 @@ function assertManagedRoot(workspace) {
 async function removeWorkspace(workspace) {
   if (!workspace || workspace.mode !== 'worktree') return;
   assertManagedRoot(workspace);
-  try {
-    await git(workspace.source, ['worktree', 'remove', '--force', workspace.root]);
-  } catch {}
-  try {
-    if (workspace.branch) await git(workspace.source, ['branch', '-D', workspace.branch]);
-  } catch {}
+  const id = path.basename(path.resolve(String(workspace.root || '')));
+  if (workspace.source) {
+    try {
+      await git(workspace.source, ['worktree', 'remove', '--force', workspace.root]);
+    } catch {}
+    try {
+      if (workspace.branch) await git(workspace.source, ['branch', '-D', workspace.branch]);
+    } catch {}
+    try {
+      if (id && /^[0-9a-f-]+$/i.test(id)) await git(workspace.source, ['update-ref', '-d', `refs/harness-mix/collaboration/${id}`]);
+    } catch {}
+  }
   await fs.rm(workspace.root, { recursive: true, force: true }).catch(() => {});
 }
 
@@ -331,7 +342,7 @@ async function listWorktrees(cwd, keepRoots = new Set()) {
     if (!(await fs.stat(root).catch(() => null))?.isDirectory()) continue;
     worktrees.push({ id, root, branch: `codex/collab-${id}`, referenced: keepRoots.has(root.toLowerCase()) });
   }
-  return { git: true, dir, worktrees };
+  return { git: true, source, dir, worktrees };
 }
 
 async function pruneWorktrees(cwd, keepRoots = new Set()) {
