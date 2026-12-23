@@ -950,15 +950,21 @@ export function installRendererBindingProbe(
     openThread: (threadId) => openRendererThread(threadId, { hostId: 'local' }),
     reviewWorkspace: async (threadId) => {
       const client = modelClientForHost('local');
-      return (client as any)?.reviewThreadWorkspace?.({ threadId }) ?? { patch: '', digest: '' };
+      if (!client?.reviewThreadWorkspace) throw new Error('工作区差异查看暂不可用');
+      return client.reviewThreadWorkspace({ threadId });
     },
     applyWorkspace: async (threadId, digest) => {
       const client = modelClientForHost('local');
-      return (client as any)?.applyThreadWorkspace?.({ threadId, digest }) ?? { patch: '', digest: '' };
+      if (!client?.applyThreadWorkspace) throw new Error('工作区合并服务暂不可用');
+      const result = await client.applyThreadWorkspace({
+        threadId,
+        ...(digest !== undefined ? { digest } : {}),
+      });
+      return { patch: result.patch ?? '', digest: result.digest ?? digest ?? '' };
     },
     continueCollab: async (threadId, taskId) => {
       const client = modelClientForHost('local');
-      return (client as any)?.collaborationUserAction?.({ action: 'continue', threadId, ...(taskId ? { taskId } : {}) });
+      return client?.collaborationUserAction?.({ action: 'continue', threadId, ...(taskId ? { taskId } : {}) });
     },
   });
   const activeThreadInfo = () => {
@@ -3463,7 +3469,13 @@ export function installRendererBindingProbe(
     const candidate = composerForElement(button);
     const composer = candidate && isLiveComposer(candidate) ? candidate : null;
     const mounted = composer ? composerEntries.get(composer) : undefined;
-    if (!composer || mounted?.control.sendButton !== button || isComposerStopButton(button)) return;
+    if (!composer || !mounted) return;
+    if (mounted.control.sendButton !== button) {
+      const liveSend = composerSendSlotButton(composer);
+      if (liveSend !== button) return;
+      mounted.control.sendButton = button;
+    }
+    if (isComposerStopButton(button)) return;
     if (!authorizeSubmission(composer)) {
       swallowEvent(event);
       return;

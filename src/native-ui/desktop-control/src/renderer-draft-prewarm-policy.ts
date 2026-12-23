@@ -191,6 +191,9 @@ function directRendererInstaller(): string {
       selected.manager == null ||
       selected.requestClient == null
     ) {
+      if (window.__harnessmixSidecarRequestV1?.__synthetic === true) {
+        throw new Error('Renderer request manager is ambiguous (synthetic-active)');
+      }
       const hydrated = typeof document !== 'undefined' && document.querySelector('[data-codex-composer-root]') !== null;
       throw new Error(hydrated ? 'Renderer request manager is ambiguous (hydrated)' : 'Renderer request manager is ambiguous');
     }
@@ -237,6 +240,7 @@ async function waitForDraftPrewarmPolicy(
       return value as unknown as RendererDraftPrewarmPolicyStatus;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (message.includes("(synthetic-active)")) throw error;
       if (!hydratedDeadlineApplied && message.includes("(hydrated)")) {
         hydratedDeadlineApplied = true;
         deadline = Math.min(deadline, Date.now() + HYDRATED_MANAGER_GRACE_MS);
@@ -287,12 +291,33 @@ const SYNTHETIC_TRANSPORT_EXPRESSION = `(() => {
   if (typeof window.__harnessmixSidecarSendV1 !== 'function') {
     throw new Error('sidecar binding is unavailable');
   }
+  if (
+    window.__harnessmixSidecarRequestV1?.__synthetic === true &&
+    typeof window.__harnessmixSidecarReceiveV1 === 'function' &&
+    window.__harnessmixDraftPrewarmPolicyV1?.state === 'ready'
+  ) {
+    return { state: 'deferred', reason: 'synthetic-sidecar-transport' };
+  }
   const pending = new Map();
   let seq = Date.now() % 1_000_000_000;
   const receive = (frameText) => {
     let frame = null;
     try { frame = JSON.parse(frameText); } catch { return; }
-    if (frame == null || typeof frame !== 'object' || frame.id == null) return;
+    if (frame == null || typeof frame !== 'object') return;
+    if (frame.harnessmixSidecarFailure) {
+      const error = new Error(
+        typeof frame.harnessmixSidecarFailure === 'string'
+          ? frame.harnessmixSidecarFailure
+          : (typeof frame.message === 'string' ? frame.message : 'sidecar transport failed'),
+      );
+      for (const entry of pending.values()) {
+        clearTimeout(entry.timer);
+        entry.reject(error);
+      }
+      pending.clear();
+      return;
+    }
+    if (frame.id == null) return;
     const entry = pending.get(frame.id);
     if (entry == null) return;
     pending.delete(frame.id);
@@ -301,6 +326,7 @@ const SYNTHETIC_TRANSPORT_EXPRESSION = `(() => {
     else entry.resolve(frame.result);
   };
   window.__harnessmixSidecarRequestV1 = {
+    __synthetic: true,
     hostId: 'local',
     send(method, params) {
       return new Promise((resolve, reject) => {

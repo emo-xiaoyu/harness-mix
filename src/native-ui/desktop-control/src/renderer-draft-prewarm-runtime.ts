@@ -712,6 +712,7 @@ export function installDraftPrewarmPolicyBridge(
     const threadId = threadIdFromParameters(parameters);
     if (threadId && knownExternalThreadIds.has(threadId)) return true;
     if (threadId && knownOfficialThreadIds.has(threadId)) return false;
+    if (!threadId) return false;
     return (
       selectedModel !== null &&
       (method.startsWith("thread/") || method.startsWith("turn/") || method.startsWith("review/"))
@@ -721,18 +722,14 @@ export function installDraftPrewarmPolicyBridge(
     if (!isRecord(parameters) || parameters.ephemeral === true) {
       return parameters;
     }
-    // The Codex account route rides only user-facing threads. Internal
-    // background threads (title generation, extension hosts) stay on the
-    // official route. The marker is sticky instead of consumed per thread:
-    // a fresh task created right after a Desktop request-manager recreation
-    // (26.917+) must not silently lose its route and leak to the official
-    // route as a duplicate/ephemeral sidebar-less session. It is cleared by
-    // the next account selection (selectAccount(null)).
+    // Both the external Harness carrier and Codex account route ride only
+    // user-facing threads. Internal background threads (title generation,
+    // extension hosts) must always stay on the official route.
     const userThread =
       parameters.threadSource === undefined || parameters.threadSource === "user";
     return {
       ...parameters,
-      ...(selectedModel === null ? {} : { model: selectedModel }),
+      ...(selectedModel !== null && userThread ? { model: selectedModel } : {}),
       ...(selectedCodexAccountId !== null && userThread
         ? { __harnessmixAccountId: selectedCodexAccountId }
         : {}),

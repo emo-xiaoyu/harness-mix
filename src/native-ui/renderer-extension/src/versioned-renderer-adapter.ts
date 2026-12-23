@@ -1281,6 +1281,26 @@ export function installCurrentRendererAdapter(): {
     checkUpdate: () => requireModelClient().checkUpdate(),
     startUpdate: () => requireModelClient().startUpdate(),
     readUpdateStatus: () => requireModelClient().readUpdateStatus(),
+    readCurrentVersion: () => {
+      const client = requireModelClient();
+      if (!client.readCurrentVersion) throw new Error("Runtime version query is unavailable");
+      return client.readCurrentVersion();
+    },
+    loginHarnessAccount: (input: { harnessId: string }) => {
+      const client = requireModelClient();
+      if (!client.loginHarnessAccount) throw new Error("Harness account login is unavailable");
+      return client.loginHarnessAccount(input);
+    },
+    reviewThreadWorkspace: (input: { threadId: string }) => {
+      const client = requireModelClient();
+      if (!client.reviewThreadWorkspace) throw new Error("Workspace diff review is unavailable");
+      return client.reviewThreadWorkspace(input);
+    },
+    applyThreadWorkspace: (input: { threadId: string; digest?: string }) => {
+      const client = requireModelClient();
+      if (!client.applyThreadWorkspace) throw new Error("Workspace apply is unavailable");
+      return client.applyThreadWorkspace(input);
+    },
     inspectCodexAccountUsage: (
       input: Parameters<NonNullable<RendererModelClient["inspectCodexAccountUsage"]>>[0],
     ) => {
@@ -1318,6 +1338,11 @@ export function installCurrentRendererAdapter(): {
     cancelCodexAccountLogin: (
       input: Parameters<RendererModelClient["cancelCodexAccountLogin"]>[0],
     ) => requireModelClient().cancelCodexAccountLogin(input),
+    logoutCodexAccount: () => {
+      const client = requireModelClient();
+      if (!client.logoutCodexAccount) throw new Error("Codex Account logout is unavailable");
+      return client.logoutCodexAccount();
+    },
     subscribeCodexAccountLogin: (
       listener: Parameters<RendererModelClient["subscribeCodexAccountLogin"]>[0],
     ) => requireModelClient().subscribeCodexAccountLogin(listener),

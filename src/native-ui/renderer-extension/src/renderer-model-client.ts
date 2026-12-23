@@ -143,7 +143,9 @@ export const THREAD_TOKEN_USAGE_UPDATED_METHOD = "thread/tokenUsage/updated";
 export const UPDATE_CHECK_METHOD = "harnessmix/update/check";
 export const UPDATE_START_METHOD = "harnessmix/update/start";
 export const UPDATE_STATUS_METHOD = "harnessmix/update/status";
-export const RUNTIME_VERSION_METHOD = "harness-mix/runtime/version";
+export const RUNTIME_VERSION_METHOD = "harnessmix/runtime/version";
+export const THREAD_WORKSPACE_REVIEW_METHOD = "harnessmix/thread/workspace/review";
+export const THREAD_WORKSPACE_APPLY_METHOD = "harnessmix/thread/workspace/apply";
 export const CODEX_ACCOUNT_LIST_METHOD = "harnessmix/account/list";
 export const CODEX_ACCOUNT_REFRESH_METHOD = "harnessmix/account/refresh";
 export const CODEX_ACCOUNT_CREATE_METHOD = "harnessmix/account/create";
@@ -226,6 +228,8 @@ export interface RendererModelClient extends Partial<RendererSessionImportClient
   inspectThreadUsage(input: ThreadUsageInspectionParams): Promise<ThreadUsageInspection>;
   inspectThreadTeam?(input: { threadId: string; teamId?: string }): Promise<unknown>;
   collaborationUserAction?(input: CollaborationUserActionInput): Promise<unknown>;
+  reviewThreadWorkspace?(input: { threadId: string }): Promise<{ patch: string; digest: string; baseStale?: boolean }>;
+  applyThreadWorkspace?(input: { threadId: string; digest?: string }): Promise<{ applied?: boolean; patch?: string; digest?: string; verification?: unknown }>;
   usageHistory?(input: { days?: number }): Promise<unknown>;
   usageSummary?(): Promise<unknown>;
   healthSnapshot?(): Promise<unknown>;
@@ -512,6 +516,26 @@ export function createRendererModelClient(
         if (key !== "action" && key !== "threadId" && value !== undefined) params[key] = value;
       }
       return manager.sendRequest(method, params);
+    },
+    async reviewThreadWorkspace(input: { threadId: string }): Promise<{ patch: string; digest: string; baseStale?: boolean }> {
+      const threadId = hostThreadIdSchema.parse(input.threadId);
+      const result = await manager.sendRequest(THREAD_WORKSPACE_REVIEW_METHOD, { threadId });
+      if (!isRecord(result) || typeof result.patch !== "string" || typeof result.digest !== "string") {
+        throw new Error("Invalid workspace review response");
+      }
+      return {
+        patch: result.patch,
+        digest: result.digest,
+        ...(typeof result.baseStale === "boolean" ? { baseStale: result.baseStale } : {}),
+      };
+    },
+    async applyThreadWorkspace(input: { threadId: string; digest?: string }): Promise<{ applied?: boolean; patch?: string; digest?: string; verification?: unknown }> {
+      const threadId = hostThreadIdSchema.parse(input.threadId);
+      const params: Record<string, unknown> = { threadId };
+      if (typeof input.digest === "string" && input.digest.length > 0) params.digest = input.digest;
+      const result = await manager.sendRequest(THREAD_WORKSPACE_APPLY_METHOD, params);
+      if (!isRecord(result)) throw new Error("Invalid workspace apply response");
+      return result as { applied?: boolean; patch?: string; digest?: string; verification?: unknown };
     },
     async usageHistory(input: { days?: number }): Promise<unknown> {
       return await manager.sendRequest('harnessmix/usage/history', input ?? {});

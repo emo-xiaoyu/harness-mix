@@ -750,11 +750,25 @@ function setNativeControlHidden(
   snapshot.element.setAttribute("aria-hidden", "true");
 }
 
+function retargetSendButton(control: ComposerAgentControl): void {
+  const live = composerSendSlotButton(control.composer);
+  if (!live || live === control.sendButton) return;
+  if (control.sendDisabledBeforeSwitch !== null) {
+    if (control.sendButton.isConnected) {
+      control.sendButton.disabled = control.sendDisabledBeforeSwitch;
+    }
+    control.sendDisabledBeforeSwitch = live.disabled;
+    live.disabled = true;
+  }
+  control.sendButton = live;
+}
+
 export function reconcileComposerNativeControls(
   control: ComposerAgentControl,
   hideModel: boolean,
   hidePermissionMode: boolean,
 ): void {
+  retargetSendButton(control);
   retargetContextUsageControl(control);
   retargetModelControl(control);
   // Place the permission-mode picker before Credits anchors against it, so

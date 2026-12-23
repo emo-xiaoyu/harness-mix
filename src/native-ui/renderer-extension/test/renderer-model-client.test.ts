@@ -289,6 +289,7 @@ describe("Renderer fixed Model request client", () => {
     if (!client) throw new Error("Synthetic Model client was not created");
     expect(Object.keys(client).sort()).toEqual([
       "activateCodexAccount",
+      "applyThreadWorkspace",
       "cancelCodexAccountLogin",
       "changeSkill",
       "checkUpdate",
@@ -332,6 +333,7 @@ describe("Renderer fixed Model request client", () => {
       "refreshCodexAccounts",
       "removeMcp",
       "restoreTeamTemplates",
+      "reviewThreadWorkspace",
       "saveCollaborationPreferences",
       "saveMcp",
       "saveTeamTemplate",
