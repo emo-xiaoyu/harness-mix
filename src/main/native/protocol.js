@@ -495,8 +495,13 @@ class NativeProtocol {
   }
   async resolveModel(harnessId, ref) {
     if (!ref) return undefined;
-    const catalog = await this.runtime.describe(harnessId);
-    const model = catalog.models.find(m => modelRef(m).id === ref.id);
+    let catalog = await this.runtime.describe(harnessId);
+    if (!Array.isArray(catalog?.models)) {
+      await this.inspect(harnessId);
+      catalog = await this.runtime.describe(harnessId);
+    }
+    const models = Array.isArray(catalog?.models) ? catalog.models : [];
+    const model = models.find(m => modelRef(m).id === ref.id);
     if (!model) throw new Error('Selected model is no longer in the native catalog');
     return model;
   }
@@ -583,7 +588,7 @@ class NativeProtocol {
         managedRoute: 'codex-harness',
       },
     };
-    if (method === 'harness-mix/runtime/version') {
+    if (method === 'harnessmix/runtime/version' || method === 'harness-mix/runtime/version') {
       let version = '0.0.0';
       try { version = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8')).version || version; } catch {}
       return { version };

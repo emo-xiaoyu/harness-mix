@@ -114,7 +114,13 @@ function defaultHooks(root = REPO_ROOT) {
   return {
     install() {
       try {
-        execFileSync(npmCommand(), ['install'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+        execFileSync(npmCommand(), ['install'], {
+          cwd: repo,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+          shell: process.platform === 'win32',
+        });
       } catch (error) {
         throw new Error(`npm install 失败：${hookErrorDetail(error)}`);
       }
@@ -194,6 +200,7 @@ async function autoUpdate({ root = REPO_ROOT, log = console.log, exec, hooks } =
 /* ---------------- npm channel ---------------- */
 
 const REGISTRY_CACHE_FILE = 'update-registry-cache.json';
+const DEFAULT_PACKAGE_NAME = '@harness-mix/cli';
 
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
@@ -201,6 +208,21 @@ function readJson(file) {
 
 function npmCommand() {
   return process.platform === 'win32' ? 'npm.cmd' : 'npm';
+}
+
+function npmSpawnOptions(extra = {}) {
+  return {
+    encoding: 'utf8',
+    windowsHide: true,
+    shell: process.platform === 'win32',
+    ...extra,
+  };
+}
+
+function resolvePackageName(root = REPO_ROOT) {
+  const pkg = readJson(path.join(resolveRoot(root), 'package.json'));
+  const name = typeof pkg?.name === 'string' ? pkg.name.trim() : '';
+  return name || DEFAULT_PACKAGE_NAME;
 }
 
 // 更新源固定为官方 npm registry：自动更新是"以用户身份静默 install -g 并重执行
@@ -222,17 +244,22 @@ async function resolveRegistry({ env = process.env } = {}) {
   return pinUpdateRegistry({ env });
 }
 
-async function fetchLatestVersion({ registry, dataDir, fetchImpl = fetch, timeoutMs = 5000 } = {}) {
-  const url = `${String(registry).replace(/\/+$/, '')}/harness-mix`;
+async function fetchLatestVersion({ registry, dataDir, fetchImpl = fetch, timeoutMs = 5000, packageName = DEFAULT_PACKAGE_NAME } = {}) {
+  const encodedName = packageName.startsWith('@')
+    ? `@${encodeURIComponent(packageName.slice(1))}`
+    : encodeURIComponent(packageName);
+  const url = `${String(registry).replace(/\/+$/, '')}/${encodedName}`;
   const cacheFile = dataDir ? path.join(dataDir, REGISTRY_CACHE_FILE) : null;
   const cache = cacheFile ? readJson(cacheFile) : null;
   const headers = { accept: 'application/vnd.npm.install-v1+json' };
-  if (cache && cache.etag) headers['if-none-match'] = cache.etag;
+  if (cache && cache.etag && (!cache.packageName || cache.packageName === packageName)) {
+    headers['if-none-match'] = cache.etag;
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetchImpl(url, { headers, signal: controller.signal });
-    if (response.status === 304 && cache && cache.version) return cache.version;
+    if (response.status === 304 && cache && cache.version && (!cache.packageName || cache.packageName === packageName)) return cache.version;
     if (!response.ok) throw new Error(`registry HTTP ${response.status}`);
     const body = await response.json();
     const version = body && body['dist-tags'] && body['dist-tags'].latest;
@@ -240,7 +267,7 @@ async function fetchLatestVersion({ registry, dataDir, fetchImpl = fetch, timeou
     if (cacheFile) {
       try {
         fs.mkdirSync(dataDir, { recursive: true });
-        fs.writeFileSync(cacheFile, JSON.stringify({ etag: response.headers && response.headers.get ? response.headers.get('etag') : null, version, at: Date.now() }));
+        fs.writeFileSync(cacheFile, JSON.stringify({ etag: response.headers && response.headers.get ? response.headers.get('etag') : null, packageName, version, at: Date.now() }));
       } catch { /* cache is best-effort */ }
     }
     return version;
@@ -249,25 +276,27 @@ async function fetchLatestVersion({ registry, dataDir, fetchImpl = fetch, timeou
   }
 }
 
-function npmGlobalRoot({ run = spawnSync } = {}) {
-  const result = run(npmCommand(), ['root', '-g'], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
+async function npmGlobalRoot({ run = spawnSync } = {}) {
+  const result = await run(npmCommand(), ['root', '-g'], npmSpawnOptions({ timeout: 10000 }));
   return result && result.status === 0 ? String(result.stdout || '').trim() : null;
 }
 
-function isGlobalInstall(root, deps = {}) {
-  const globalRoot = npmGlobalRoot(deps);
+async function isGlobalInstall(root, deps = {}) {
+  const globalRoot = await npmGlobalRoot(deps);
   if (!globalRoot) return false;
   const normalize = value => path.resolve(value).toLowerCase().replace(/[\\/]+$/, '');
-  return normalize(root).startsWith(normalize(globalRoot));
+  const resolvedRoot = normalize(root);
+  const resolvedGlobal = normalize(globalRoot);
+  return resolvedRoot === resolvedGlobal || resolvedRoot.startsWith(`${resolvedGlobal}${path.sep}`);
 }
 
-async function npmInstallGlobal(version, { run = spawnSync, log = () => {}, delay = ms => new Promise(resolve => setTimeout(resolve, ms)), env = process.env } = {}) {
+async function npmInstallGlobal(version, { run = spawnSync, log = () => {}, delay = ms => new Promise(resolve => setTimeout(resolve, ms)), env = process.env, packageName = DEFAULT_PACKAGE_NAME } = {}) {
   // --registry 显式钉死安装源：否则项目级 .npmrc 会把 -g 安装重定向到任意 registry
   const registry = pinUpdateRegistry({ env });
-  const args = ['install', '-g', `harness-mix@${version}`, '--no-audit', '--no-fund', '--registry', registry];
+  const args = ['install', '-g', `${packageName}@${version}`, '--no-audit', '--no-fund', '--registry', registry];
   let last = '';
   for (let attempt = 1; attempt <= 3; attempt += 1) {
-    const result = run(npmCommand(), args, { encoding: 'utf8', windowsHide: true, timeout: 180000, env: { ...process.env, npm_config_update_notifier: 'false' } });
+    const result = await run(npmCommand(), args, npmSpawnOptions({ timeout: 180000, env: { ...process.env, ...env, npm_config_update_notifier: 'false' } }));
     if (result && result.status === 0) return { ok: true, attempts: attempt };
     last = result ? String(result.error || result.stderr || `exit ${result.status}`).trim() : 'npm run failed';
     log(`[Harness Mix] npm 安装失败（第 ${attempt}/3 次）：${last.split('\n').pop()}`);
@@ -312,7 +341,9 @@ async function runUpdateFlow({ root = REPO_ROOT, dataDir, log = console.log, sto
   const halt = async () => { await stopDesktop(); await delay(3000); };
   const flowHooks = () => hooks || defaultHooks(repo);
 
-  const currentVersion = (readJson(path.join(repo, 'package.json')) || {}).version || '0.0.0';
+  const pkg = readJson(path.join(repo, 'package.json')) || {};
+  const currentVersion = pkg.version || '0.0.0';
+  const packageName = (typeof pkg.name === 'string' && pkg.name.trim()) || DEFAULT_PACKAGE_NAME;
   const channel = detectChannel(repo);
   let state = readState(dataDir);
 
@@ -352,7 +383,7 @@ async function runUpdateFlow({ root = REPO_ROOT, dataDir, log = console.log, sto
         await halt();
         const target = state.appliedVersion || state.prevVersion;
         if (target) {
-          const result = await npmInstallGlobal(target, { run, log, delay });
+          const result = await npmInstallGlobal(target, { run, log, delay, env, packageName });
           if (!result.ok) return false;
         }
       } else if (state.channel === 'git' && state.preUpdateHead) {
@@ -400,7 +431,7 @@ async function runUpdateFlow({ root = REPO_ROOT, dataDir, log = console.log, sto
       const rolledBack = await mutate(async () => {
         await halt();
         if (state.channel === 'npm') {
-          const result = await npmInstallGlobal(state.prevVersion, { run, log, delay });
+          const result = await npmInstallGlobal(state.prevVersion, { run, log, delay, env, packageName });
           if (!result.ok) return false;
         } else if (state.channel === 'git' && state.preUpdateHead) {
           await makeGit(repo, gitExec)(['reset', '--hard', state.preUpdateHead]);
@@ -413,7 +444,8 @@ async function runUpdateFlow({ root = REPO_ROOT, dataDir, log = console.log, sto
         log(`[Harness Mix] 已回滚到 ${state.prevVersion}；如问题持续请运行 npm run diagnostics 反馈。`);
         return { updated: false, rolledBack: true, restartRequired: true };
       }
-      return { updated: false, failed: true, reason: 'lock' };
+      if (rolledBack.skipped) return { updated: false, failed: true, reason: 'lock' };
+      return { updated: false, failed: true };
     }
   }
 
@@ -465,13 +497,13 @@ async function runUpdateFlow({ root = REPO_ROOT, dataDir, log = console.log, sto
   }
 
   // 3b) npm channel.
-  if (!isGlobalInstall(repo, { run })) {
-    log('[Harness Mix] 当前不是 npm 全局安装，跳过自动更新；可手动运行 npm install -g harness-mix@latest');
+  if (!(await isGlobalInstall(repo, { run }))) {
+    log(`[Harness Mix] 当前不是 npm 全局安装，跳过自动更新；可手动运行 npm install -g ${packageName}@latest`);
     return { updated: false, reason: 'not-global' };
   }
   let latest = null;
   try {
-    latest = await fetchLatestVersion({ registry: await resolveRegistry({ env, run }), dataDir, fetchImpl });
+    latest = await fetchLatestVersion({ registry: await resolveRegistry({ env, run }), dataDir, fetchImpl, packageName });
   } catch (error) {
     log(`[Harness Mix] 自动更新检查失败（不影响启动）：${error.message}`);
     return { updated: false, failed: true };
@@ -491,7 +523,7 @@ async function runUpdateFlow({ root = REPO_ROOT, dataDir, log = console.log, sto
   const applied = await mutate(async () => {
     await halt();
     writeState(dataDir, { ...readState(dataDir), channel: 'npm', phase: 'applying', pendingVersion: target });
-    const result = await npmInstallGlobal(target, { run, log, delay });
+    const result = await npmInstallGlobal(target, { run, log, delay, env, packageName });
     if (!result.ok) {
       writeState(dataDir, { ...readState(dataDir), phase: 'idle', pendingVersion: target, pendingBuild: null });
       log(`[Harness Mix] 更新失败，已安排下次启动重试（${target}）`);

@@ -144,7 +144,8 @@ fn load_entries() -> Result<Vec<(String, Vec<u8>)>, String> {
     let path = vault_path()?;
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(_) => return Ok(Vec::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("读取保险箱失败：{error}")),
     };
     let mut entries = Vec::new();
     for raw in text.lines() {
@@ -176,9 +177,16 @@ fn save_entries(entries: &[(String, Vec<u8>)]) -> Result<(), String> {
         text.push_str(&base64_encode(blob));
         text.push('\n');
     }
-    let temp = path.with_extension("dat.tmp");
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp = path.with_extension(format!("dat.{}.{}.tmp", std::process::id(), nonce));
     fs::write(&temp, text).map_err(|error| error.to_string())?;
-    fs::rename(&temp, &path).map_err(|error| error.to_string())?;
+    if let Err(error) = fs::rename(&temp, &path) {
+        let _ = fs::remove_file(&temp);
+        return Err(error.to_string());
+    }
     Ok(())
 }
 

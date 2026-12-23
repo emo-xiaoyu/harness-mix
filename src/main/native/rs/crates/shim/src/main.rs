@@ -72,31 +72,57 @@ fn token_needs_mask(token: &str) -> bool {
     false
 }
 
+// Returns true if this token is a standalone secret-bearing prefix/key whose
+// *following* whitespace-separated token holds the actual credential value,
+// e.g. `Authorization: Bearer <token>`, `api_key: <secret>`, or `--api-key <secret>`.
+fn token_masks_following(token: &str) -> bool {
+    let lower = token.to_lowercase();
+    if matches!(lower.as_str(), "bearer" | "authorization" | "authorization:" | "token:" | "secret:") {
+        return true;
+    }
+    let trimmed = lower.trim_end_matches(|c: char| c == ':' || c == '=');
+    let key = trimmed
+        .rsplit(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+        .next()
+        .unwrap_or("");
+    const SECRET_KEYS: &[&str] = &[
+        "token", "secret", "password", "passwd", "api_key", "api-key", "apikey",
+        "authorization", "credential", "cookie", "private_key", "private-key",
+        "access_key", "access-key", "session_key", "session-key",
+    ];
+    let has_trailing_sep = lower.ends_with(':') || lower.ends_with('=');
+    let is_flag = lower.starts_with("--") || lower.starts_with('-');
+    (has_trailing_sep || is_flag) && SECRET_KEYS.iter().any(|candidate| key.ends_with(candidate))
+}
+
 fn redact_text(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut token = String::new();
+    let mut mask_next = false;
+    let flush_token = |token: &mut String, out: &mut String, mask_next: &mut bool| {
+        if token.is_empty() {
+            return;
+        }
+        let triggers_next = token_masks_following(token);
+        if *mask_next || token_needs_mask(token) {
+            out.push_str("[redacted]");
+        } else {
+            out.push_str(token);
+        }
+        // Chained prefixes like `Authorization: Bearer <token>`: keep mask_next armed
+        // while consecutive header/scheme words appear, disarm once a value is consumed.
+        *mask_next = triggers_next;
+        token.clear();
+    };
     for c in value.chars() {
         if c.is_whitespace() {
-            if !token.is_empty() {
-                if token_needs_mask(&token) {
-                    out.push_str("[redacted]");
-                } else {
-                    out.push_str(&token);
-                }
-                token.clear();
-            }
+            flush_token(&mut token, &mut out, &mut mask_next);
             out.push(c);
         } else {
             token.push(c);
         }
     }
-    if !token.is_empty() {
-        if token_needs_mask(&token) {
-            out.push_str("[redacted]");
-        } else {
-            out.push_str(&token);
-        }
-    }
+    flush_token(&mut token, &mut out, &mut mask_next);
     out
 }
 
@@ -118,10 +144,26 @@ fn log_line(exe_dir: &Path, line: &str) {
     let _ = writeln!(file, "{{\"ts\":{ts},{line}}}");
 }
 
+fn redact_args(args: &[String]) -> Vec<String> {
+    let mut mask_next = false;
+    let mut redacted = Vec::with_capacity(args.len());
+    for arg in args {
+        if mask_next {
+            redacted.push("[redacted]".to_string());
+            mask_next = false;
+        } else {
+            let triggers_next = token_masks_following(arg) && !arg.contains('=');
+            redacted.push(redact_text(arg));
+            mask_next = triggers_next;
+        }
+    }
+    redacted
+}
+
 fn log_spawn(exe_dir: &Path, mode: &str, args: &[String]) {
-    let args = args
+    let args = redact_args(args)
         .iter()
-        .map(|a| format!("\"{}\"", json_escape(&redact_text(a))))
+        .map(|a| format!("\"{}\"", json_escape(a)))
         .collect::<Vec<_>>()
         .join(",");
     log_line(
@@ -410,10 +452,23 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{app_server_subcommand_index, should_start_host_runtime};
+    use super::{app_server_subcommand_index, redact_args, redact_text, should_start_host_runtime};
 
     fn args(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_string()).collect()
+    }
+
+    #[test]
+    fn redacts_space_separated_credentials_and_flag_values() {
+        let line = redact_text("HTTP 401 Authorization: Bearer opaque_secret_123 api_key: supersecret ok");
+        assert!(!line.contains("opaque_secret_123"), "bearer token leaked: {line}");
+        assert!(!line.contains("supersecret"), "api_key value leaked: {line}");
+        assert!(line.ends_with(" ok"), "non-secret tail should remain: {line}");
+
+        let argv = redact_args(&args(&["app-server", "--api-key", "raw_secret_456", "--stdio"]));
+        assert_eq!(argv[0], "app-server");
+        assert_eq!(argv[2], "[redacted]");
+        assert_eq!(argv[3], "--stdio");
     }
 
     #[test]

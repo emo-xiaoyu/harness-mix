@@ -215,8 +215,16 @@ async function launch(args = []) {
   if (process.platform === 'win32') {
     pid = execFileSync(paths.activation, [installation.fullName, installation.appId, block, `--remote-debugging-port=${port}`], { encoding: 'utf8', windowsHide: true }).trim();
   } else {
+    // 红线：官方 Codex Desktop 绝不继承 HARNESS_MIX_* / HARNESSMIX_* 环境变量，
+    // 否则官方 app-server 及其所有官方线程都会被注入外部配置与重定向变量。
+    const officialDesktopEnv = { ...process.env };
+    for (const key of Object.keys(officialDesktopEnv)) {
+      if (key === 'CODEX_CLI_PATH' || key.startsWith('HARNESSMIX_') || key.startsWith('HARNESS_MIX_')) {
+        delete officialDesktopEnv[key];
+      }
+    }
     desktop = spawn(installation.executable, [`--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1'],
-      { env: { ...env, ...overrides }, stdio: 'ignore' });
+      { env: { ...officialDesktopEnv, ...overrides }, stdio: 'ignore' });
     await new Promise((resolve, reject) => { desktop.once('spawn', resolve); desktop.once('error', reject); });
     pid = desktop.pid;
   }

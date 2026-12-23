@@ -112,7 +112,10 @@ function compareVersions(a, b) {
 
 function detectChannel(root) {
   if (fs.existsSync(path.join(root, '.git'))) return 'git';
-  if (path.basename(path.dirname(path.resolve(root))) === 'node_modules') return 'npm';
+  const parent = path.dirname(path.resolve(root));
+  const parentName = path.basename(parent);
+  if (parentName === 'node_modules') return 'npm';
+  if (parentName.startsWith('@') && path.basename(path.dirname(parent)) === 'node_modules') return 'npm';
   return 'portable';
 }
 
