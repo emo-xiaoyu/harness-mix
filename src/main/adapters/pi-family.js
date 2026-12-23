@@ -91,7 +91,7 @@ function ompPermissionLaunchArgs(mode) {
  * 会话/模型/工具/权限都由原生程序维护，这里只做事件投影。
  * @param {{ id: string, name: string, icon: string, bin: string, packageHint: string, aliases?: string[] }} options
  */
-function piFamily({ id, name, icon, bin, packageHint, aliases, permissionModes = PI_PERMISSION_MODES, permissionLaunchArgs = piPermissionLaunchArgs, sessionLaunchArgs }) {
+function piFamily({ id, name, icon, bin, packageHint, aliases, permissionModes = PI_PERMISSION_MODES, permissionLaunchArgs = piPermissionLaunchArgs, sessionLaunchArgs, forkLaunchArgs }) {
   const manifest = {
     id,
     name,
@@ -152,6 +152,9 @@ function piFamily({ id, name, icon, bin, packageHint, aliases, permissionModes =
         const process = spawnProcess(args, thread.cwd, {
           onEvent: event => forwardEvent(process, event, emitEvent),
           onDiagnostic: (message) => diagnostic(message),
+          onExit: (error) => {
+            if (!process.closing) emitEvent({ kind: 'error', message: error?.message || `${name} 进程意外退出` });
+          },
         }, collaboration);
         process.piSubagentBridge = createPiSubagentBridge(process, thread.nativeSessionId, emitEvent, name);
         try {
@@ -172,6 +175,7 @@ function piFamily({ id, name, icon, bin, packageHint, aliases, permissionModes =
             model,
           };
         } catch (error) {
+          process.closing = true;
           process.stop();
           throw error;
         }
@@ -292,9 +296,15 @@ function piFamily({ id, name, icon, bin, packageHint, aliases, permissionModes =
 
       /** 任务级 Fork：另起进程，用 CLI --fork 从源会话分叉出全新原生会话 */
       async fork(sourceThread, { emit: emitEvent, diagnostic, message }) {
-        const process = spawnProcess(["--fork", sourceThread.nativeSessionId, "--name", `${sanitizeName(sourceThread.title)} · Fork`], sourceThread.cwd, {
+        const args = typeof forkLaunchArgs === 'function'
+          ? forkLaunchArgs(sourceThread)
+          : ["--fork", sourceThread.nativeSessionId, "--name", `${sanitizeName(sourceThread.title)} · Fork`];
+        const process = spawnProcess(args, sourceThread.cwd, {
           onEvent: event => forwardEvent(process, event, emitEvent),
           onDiagnostic: (message) => diagnostic(message),
+          onExit: (error) => {
+            if (!process.closing) emitEvent({ kind: 'error', message: error?.message || `${name} 进程意外退出` });
+          },
         });
         try {
           if (message) {
@@ -322,10 +332,11 @@ function piFamily({ id, name, icon, bin, packageHint, aliases, permissionModes =
           if (!state?.sessionId || state.sessionId === sourceThread.nativeSessionId) throw new Error(`${name} 未返回新的 Fork 会话`);
           process.piSubagentBridge = createPiSubagentBridge(process, state.sessionId, emitEvent, name);
           return { session: { process, nativeSessionId: state.sessionId, nativeSessionFile: state.sessionFile, model: state.model } };
-        } catch (error) { process.stop(); throw error; }
+        } catch (error) { process.closing = true; process.stop(); throw error; }
       },
 
       async close(session) {
+        session.process.closing = true;
         session.process.piSubagentBridge?.close();
         session.process.stop();
       },

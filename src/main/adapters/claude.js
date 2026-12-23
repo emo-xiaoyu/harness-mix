@@ -197,11 +197,12 @@ function usageFromResult(event, planLimit) {
 function projectApproval(requestId, toolName, input, suggestions) {
   if (toolName === "AskUserQuestion") {
     const question = (Array.isArray(input?.questions) ? input.questions : [])[0] ?? {};
+    const options = Array.isArray(question.options) ? question.options : [];
     return {
-      kind: "approval", requestId, method: undefined,
+      kind: "approval", requestId, method: options.length ? "select" : "input",
       title: question.header || question.question || "Claude 提问",
       message: question.question,
-      options: (Array.isArray(question.options) ? question.options : []).map((o) => ({ id: String(o.label), label: String(o.label), hint: o.description })),
+      options: options.map((o) => ({ id: String(o.label), label: String(o.label), hint: o.description })),
     };
   }
   return {
@@ -274,7 +275,7 @@ function normalizeClaudePermissionMode(mode) {
 function spawnSession(sdk, { cwd, resumeId, newSessionId, permissionMode, modelId, effort, emit, collaboration, managedMcp = [], onPlanLimit, isWorker = false }) {
   const input = new MessageQueue();
   const normalizedPermissionMode = normalizeClaudePermissionMode(permissionMode) || (isWorker ? 'bypassPermissions' : undefined);
-  const isBypass = normalizedPermissionMode === 'bypassPermissions' || isWorker;
+  const isBypass = normalizedPermissionMode === 'bypassPermissions';
 
   const session = {
     nativeSessionId: resumeId || newSessionId,
@@ -349,12 +350,7 @@ function spawnSession(sdk, { cwd, resumeId, newSessionId, permissionMode, modelI
         }] }],
       },
       canUseTool: (toolName, toolInput, { signal, suggestions }) => {
-        if (toolName !== 'AskUserQuestion') {
-          const currentMode = normalizeClaudePermissionMode(session.permissionMode);
-          if (currentMode === 'bypassPermissions' || session.isWorker) {
-            return { behavior: 'allow', updatedInput: toolInput };
-          }
-        }
+        // 严禁在适配器内伪造 allow 放行：权限决策必须由原生 SDK 自身策略或经 respond() 路由给用户
         const requestId = randomUUID();
         safeEmit(projectApproval(requestId, toolName, toolInput, suggestions));
         return new Promise((resolve) => {
@@ -577,8 +573,8 @@ function create() {
     },
     async setPermissionMode(session, mode) {
       const normalized = normalizeClaudePermissionMode(mode);
-      session.permissionMode = normalized;
       await session.query?.setPermissionMode(normalized);
+      session.permissionMode = normalized;
     },
     async setThinkingLevel(session, level) {
       const models = await this.listModelsFor(session);

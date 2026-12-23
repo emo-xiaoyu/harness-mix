@@ -88,7 +88,10 @@ class CodexAppServer {
     };
   }
 
-  request(method, params) { return this.process.request(method, params); }
+  request(method, params) {
+    if (this.closed) return Promise.reject(new Error('Codex app-server 已关闭'));
+    return this.process.request(method, params);
+  }
 
   onNotification(listener) { this.notifications.add(listener); return () => this.notifications.delete(listener); }
 

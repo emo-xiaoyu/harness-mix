@@ -340,10 +340,22 @@ function projectNotification(message, session, emit) {
       }
       if (session.state.compaction) {
         session.state.compaction.turnId = turn.id;
+        session.state.lastCompactionTurnId = turn.id;
         if (turn.status === 'failed') session.state.compaction.reject(new Error(turn.error?.message ?? 'Codex 压缩失败'));
         else session.state.compaction.resolve();
         break;
       }
+      // 忽略迟到的旧回合/已取消回合/已结算压缩回合的 turn/completed，防止误杀新发起的 Turn 2
+      if (session.state.startingTurn) break;
+      if (turn.id && session.state.lastCompactionTurnId === turn.id) {
+        session.state.lastCompactionTurnId = null;
+        break;
+      }
+      if (turn.id && session.state.cancelledTurnIds?.has(turn.id)) {
+        session.state.cancelledTurnIds.delete(turn.id);
+        break;
+      }
+      if (session.state.nativeTurnId && turn.id && turn.id !== session.state.nativeTurnId) break;
       const failed = turn.status === 'failed';
       if (failed) emit({ kind: 'error', message: turn.error?.message ?? 'Codex 回合失败', ...(codexErrorInfoKey(turn.error?.codexErrorInfo) ? { codexErrorInfo: codexErrorInfoKey(turn.error?.codexErrorInfo) } : {}), nativeRef: { ...nativeRef, checkpointId: turn.id } });
       else emit({
@@ -398,7 +410,7 @@ function queueRequest(message, session, emit) {
         group.remaining.add(requestId);
         session.pendingApprovals.set(requestId, { group, question });
         emit({
-          kind: 'approval', requestId, method: question.options?.length ? undefined : 'input',
+          kind: 'approval', requestId, method: question.options?.length ? 'select' : 'input',
           title: question.header || 'Codex 提问', message: question.question,
           options: (question.options ?? []).map((option) => ({ id: option.label, label: option.label })),
           placeholder: question.isSecret ? '请输入（内容将发送给 Codex）' : '请输入…',
@@ -433,7 +445,8 @@ function attachSession(host, nativeSessionId, { emit, diagnostic, model, effort,
     host, nativeSessionId, model, cwd, emit,
     pendingApprovals: new Map(),
     state: {
-      turn: null, compaction: null, nativeTurnId: null, usage: undefined, effort,
+      turn: null, compaction: null, nativeTurnId: null, startingTurn: false, closed: false,
+      lastCompactionTurnId: null, cancelledTurnIds: new Set(), usage: undefined, effort,
       itemText: new Map(), reasoningItems: new Set(), toolOutput: new Map(), nativeChildren: new Map(), childSync: null,
     },
   };
@@ -442,6 +455,9 @@ function attachSession(host, nativeSessionId, { emit, diagnostic, model, effort,
     onRequest: (message) => queueRequest(message, session, emit),
     onExit: (error) => {
       diagnostic?.(error.message);
+      session.state.closed = true;
+      session.state.startingTurn = false;
+      session.state.nativeTurnId = null;
       session.state.turn?.reject(error);
       session.state.turn = null;
       session.state.compaction?.reject(error);
@@ -572,6 +588,7 @@ function create() {
       if (session.state.turn) throw new Error('Codex 当前回合尚未结束');
       session.state.itemText.clear();
       session.state.reasoningItems.clear();
+      session.state.startingTurn = true;
       const settled = new Promise((resolve, reject) => { session.state.turn = { resolve, reject }; });
       try {
         // UserInput 原生项：text + image（data URL）；文本附件由 Host 内联进 prompt
@@ -593,7 +610,9 @@ function create() {
           ...(sandboxPolicy ? { sandboxPolicy } : {}),
         });
         session.state.nativeTurnId = result.turn.id;
+        session.state.startingTurn = false;
       } catch (error) {
+        session.state.startingTurn = false;
         session.state.turn = null;
         throw error;
       }
@@ -610,12 +629,19 @@ function create() {
         else pending.resolve({ decision: 'decline' });
       }
       session.pendingApprovals?.clear();
-      if (session.state.nativeTurnId) {
-        await Promise.race([
-          session.host.request('turn/interrupt', { threadId: session.nativeSessionId, turnId: session.state.nativeTurnId }).catch(() => {}),
-          new Promise((r) => setTimeout(r, 2_000)),
-        ]);
+      const interruptingTurnId = session.state.nativeTurnId;
+      if (interruptingTurnId) {
+        session.state.cancelledTurnIds ??= new Set();
+        session.state.cancelledTurnIds.add(interruptingTurnId);
+        session.state.nativeTurnId = null;
+        if (!session.host.closed && !session.state.closed) {
+          await Promise.race([
+            session.host.request('turn/interrupt', { threadId: session.nativeSessionId, turnId: interruptingTurnId }).catch(() => {}),
+            new Promise((r) => setTimeout(r, 2_000)),
+          ]);
+        }
       }
+      session.state.startingTurn = false;
       // turn/start 往返期间 nativeTurnId 还没写入，此时取消也必须结算本地回合，否则线程被永久卡住
       if (session.state.turn) {
         session.state.turn.resolve();
@@ -802,7 +828,7 @@ function create() {
     async close(session) {
       clearInterval(session.childPoll);
       session.unwatch?.();
-      if (session.state.nativeTurnId) {
+      if (session.state.nativeTurnId && !session.host.closed && !session.state.closed) {
         await session.host.request('turn/interrupt', { threadId: session.nativeSessionId, turnId: session.state.nativeTurnId }).catch(() => {});
       }
       for (const pending of session.pendingApprovals.values()) {

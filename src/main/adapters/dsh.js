@@ -193,7 +193,7 @@ function projectQuestion(frame, sessionId) {
   const options = Array.isArray(question.options) ? question.options : [];
   return {
     kind: "approval", requestId: `dsh-${frame.eventId}`,
-    method: options.length ? undefined : "input",
+    method: options.length ? "select" : "input",
     title: question.header || question.question || "DSH 提问",
     message: question.detail ?? (options.length ? question.question : undefined),
     placeholder: options.length ? undefined : "请输入…",
@@ -237,29 +237,30 @@ function create() {
 
       const failTurn = (error) => {
         if (session.state.turn) { session.state.turn.reject(error); session.state.turn = null; }
-        for (const pending of session.pendingApprovals.values()) pending.reject(error);
+        for (const pending of session.pendingApprovals.values()) pending.reject?.(error);
         session.pendingApprovals.clear();
       };
 
-      // restore：直接 follow 既有原生会话；否则 session/create 新建
-      if (!session.nativeSessionId) {
-        const created = await host.call("session/create", { request: { cwd: thread.cwd } });
-        session.nativeSessionId = created.sessionId;
-      }
-      const sessionId = session.nativeSessionId;
-      session.subagentBridge = createDshSubagentBridge(host, sessionId, emitEvent);
+      try {
+        // restore：直接 follow 既有原生会话；否则 session/create 新建
+        if (!session.nativeSessionId) {
+          const created = await host.call("session/create", { request: { cwd: thread.cwd } });
+          session.nativeSessionId = created.sessionId;
+        }
+        const sessionId = session.nativeSessionId;
+        session.subagentBridge = createDshSubagentBridge(host, sessionId, emitEvent);
 
-      // 审批/提问 waterfall 路由（agentId = sessionId）
-      session.unwatch = host.onEvent((frame) => {
-        if (frame?.type === "closed") { failTurn(new Error("dsh web 连接已断开")); return; }
-        if (frame?.type !== "waterfall" || frame.agentId !== sessionId) return;
-        recordNative(manifest.id, frame);
-        const requestId = `dsh-${frame.eventId}`;
-        const isQuestion = frame.event === "user-questions/request";
-        if (frame.event !== "approval/request" && !isQuestion) return;
-        emitEvent(isQuestion ? projectQuestion(frame, sessionId) : projectApproval(frame, sessionId));
-        session.pendingApprovals.set(requestId, { eventId: frame.eventId, isQuestion, question: frame.request?.questions?.[0] });
-      });
+        // 审批/提问 waterfall 路由（agentId = sessionId）
+        session.unwatch = host.onEvent((frame) => {
+          if (frame?.type === "closed") { failTurn(new Error("dsh web 连接已断开")); return; }
+          if (frame?.type !== "waterfall" || frame.agentId !== sessionId) return;
+          recordNative(manifest.id, frame);
+          const requestId = `dsh-${frame.eventId}`;
+          const isQuestion = frame.event === "user-questions/request";
+          if (frame.event !== "approval/request" && !isQuestion) return;
+          emitEvent(isQuestion ? projectQuestion(frame, sessionId) : projectApproval(frame, sessionId));
+          session.pendingApprovals.set(requestId, { eventId: frame.eventId, isQuestion, question: frame.request?.questions?.[0] });
+        });
 
       // 会话跟随流：快照（投影基线）+ 实时事件
       let snapshotSeen;
@@ -309,6 +310,13 @@ function create() {
         await host.call("session/selectModel", { request: { sessionId, provider: current.provider, model: current.model, reasoningEffort: thread.options.thinking } }).catch(() => {});
       }
       return session;
+      } catch (error) {
+        session.subagentBridge?.close();
+        try { session.cancelFollow?.(); } catch {}
+        try { session.unwatch?.(); } catch {}
+        await DshWebHost.release();
+        throw error;
+      }
     },
 
     async send(session, text, hooks, attachments) {
@@ -431,7 +439,7 @@ function create() {
 
     async close(session) {
       session.subagentBridge?.close();
-      for (const pending of session.pendingApprovals?.values() ?? []) pending.reject(new Error("会话已关闭"));
+      for (const pending of session.pendingApprovals?.values() ?? []) pending.reject?.(new Error("会话已关闭"));
       session.pendingApprovals?.clear();
       try { session.cancelFollow?.(); } catch { /* 已断开 */ }
       try { session.unwatch?.(); } catch { /* 已断开 */ }

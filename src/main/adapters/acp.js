@@ -140,11 +140,16 @@ function acpAdapter({ id, name, bin, args, executable = false, images = false, f
       async send(session, text, hooks, attachments) {
         if (attachments?.images?.length && !session.state.agentCapabilities?.promptCapabilities?.image) throw new Error(`${name} 原生 ACP 不支持图片`);
         const prompt = [...(text ? [{ type: 'text', text }] : []), ...(attachments?.images || []).map(i => ({ type: 'image', data: i.data, mimeType: i.mime }))];
+        if (session.state.cancelGraceTimer) { clearTimeout(session.state.cancelGraceTimer); session.state.cancelGraceTimer = null; }
+        session.state.promptGen = (session.state.promptGen || 0) + 1;
         session.state.promptInFlight = true;
         let result;
         try {
           result = await session.process.request('session/prompt', { sessionId: session.nativeSessionId, prompt });
-        } finally { session.state.promptInFlight = false; }
+        } finally {
+          session.state.promptInFlight = false;
+          if (session.state.cancelGraceTimer) { clearTimeout(session.state.cancelGraceTimer); session.state.cancelGraceTimer = null; }
+        }
         await session.subagents?.scan();
         hooks.emit({ kind: 'completed', finalAnswer: result.stopReason !== 'cancelled' });
       },
@@ -152,15 +157,19 @@ function acpAdapter({ id, name, bin, args, executable = false, images = false, f
         session.process.notify('session/cancel', { sessionId: session.nativeSessionId });
         // 宽限期兜底（对齐 native-acp 的 cancelGraceMs 语义）：原生端不响应
         // session/cancel 时强杀进程，挂起的 prompt 经 #failAll 结算为错误，
-        // 回合不再永久悬挂
+        // 回合不再永久悬挂；按 promptGen 绑定当前回合，避免误杀后续新回合
         if (session.state.promptInFlight) {
+          const gen = session.state.promptGen;
+          if (session.state.cancelGraceTimer) clearTimeout(session.state.cancelGraceTimer);
           const grace = setTimeout(() => {
-            if (session.state.promptInFlight) {
+            if (session.state.cancelGraceTimer === grace) session.state.cancelGraceTimer = null;
+            if (session.state.promptInFlight && session.state.promptGen === gen) {
               session.process.stop();
               session.state.promptInFlight = false;
             }
           }, envMs('HARNESS_MIX_TURN_CANCEL_GRACE_MS', 15_000));
           grace.unref?.();
+          session.state.cancelGraceTimer = grace;
         }
       },
       async respond(session, requestId, response) {
@@ -209,7 +218,11 @@ function acpAdapter({ id, name, bin, args, executable = false, images = false, f
           return { session: await adapter.open({ thread: { ...source, nativeSessionId: result.sessionId, restore: true }, emit: context.emit, diagnostic: context.diagnostic }) };
         } finally { await adapter.close(probe); }
       },
-      async close(session) { session.subagents?.close(); session.process.stop(); },
+      async close(session) {
+        if (session.state?.cancelGraceTimer) { clearTimeout(session.state.cancelGraceTimer); session.state.cancelGraceTimer = null; }
+        session.subagents?.close();
+        session.process.stop();
+      },
     };
     return adapter;
   }

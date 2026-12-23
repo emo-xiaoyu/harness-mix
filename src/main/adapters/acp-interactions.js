@@ -45,7 +45,15 @@ class AcpInteractions {
         ...(q.multiple ? { message: q.prompt + '\n' + q.options.map(o => `${o.id}: ${o.label}`).join('\n') } : {}),
       }, response => {
         const raw = response.optionId ?? response.value;
-        const list = q.multiple ? (Array.isArray(raw) ? raw : JSON.parse(raw)) : [raw];
+        const rawList = q.multiple ? (Array.isArray(raw) ? raw : JSON.parse(raw)) : [raw];
+        const list = Array.isArray(rawList)
+          ? rawList.map(v => {
+              if (typeof v !== 'string') return v;
+              if (values.includes(v)) return v;
+              const byLabel = (q.options || []).find(o => o.label === v);
+              return byLabel ? byLabel.id : v;
+            })
+          : rawList;
         if (!Array.isArray(list) || !list.length || list.some(v => typeof v !== 'string' || !v.trim()) || new Set(list).size !== list.length) throw new Error('A native answer is required');
         if (values.length && !q.other && list.some(v => !values.includes(v))) throw new Error('Select an option offered by the native agent');
         return list;
@@ -90,7 +98,7 @@ class AcpInteractions {
       options: options.map(o => ({ id: o.optionId, label: o.name || o.optionId, kind: o.kind.startsWith('reject') ? 'reject' : undefined })),
     }, response => {
       const selected = response.optionId ?? response.value;
-      const option = options.find(o => o.optionId === selected);
+      const option = options.find(o => o.optionId === selected) ?? options.find(o => (o.name || o.optionId) === selected);
       if (!option) throw new Error('Choose an exact native approval option');
       return option.response || { outcome: { outcome: 'selected', optionId: option.optionId } };
     }, null, { outcome: { outcome: 'cancelled' } });
@@ -118,12 +126,14 @@ class AcpInteractions {
       return { outcome: answers ? { outcome: 'answered', answers: Object.entries(answers).map(([questionId, selectedOptionIds]) => ({ questionId, selectedOptionIds })) } : { outcome: 'cancelled' } };
     }
     if (this.vendor === 'cursor-cli' && method === 'cursor/create_plan' && typeof params.plan === 'string') {
+      const planOptions = [{ id: 'accept', label: '接受计划' }, { id: 'reject', label: '拒绝计划', kind: 'reject' }];
       return this.ask({ method: 'select', title: params.name || 'Cursor plan', message: params.plan,
-        options: [{ id: 'accept', label: '接受计划' }, { id: 'reject', label: '拒绝计划', kind: 'reject' }],
+        options: planOptions,
       }, response => {
-        const selected = response.optionId ?? response.value;
-        if (!['accept', 'reject'].includes(selected)) throw new Error('Choose accept or reject');
-        return { outcome: { outcome: selected === 'accept' ? 'accepted' : 'rejected' } };
+        const raw = response.optionId ?? response.value;
+        const matched = planOptions.find(o => o.id === raw || o.label === raw);
+        if (!matched) throw new Error('Choose accept or reject');
+        return { outcome: { outcome: matched.id === 'accept' ? 'accepted' : 'rejected' } };
       }, null, { outcome: { outcome: 'cancelled' } });
     }
     throw new Error(`Unsupported native ACP client request: ${method}`);

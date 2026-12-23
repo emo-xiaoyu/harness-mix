@@ -51,17 +51,24 @@ class DshWebHost {
 
   /** 获取共享宿主（必要时拉起）。配对调用 release()。 */
   static async acquire(diagnostic = () => {}) {
-    if (DshWebHost.#stopping) await DshWebHost.#stopping;
-    if (!DshWebHost.#shared && !DshWebHost.#starting) {
-      DshWebHost.#starting = (async () => {
-        const host = new DshWebHost(diagnostic);
-        try { await host.#start(); DshWebHost.#shared = host; }
-        catch (error) { await host.stop(); throw error; }
-      })().finally(() => { DshWebHost.#starting = null; });
+    for (;;) {
+      if (DshWebHost.#stopping) {
+        await DshWebHost.#stopping;
+        continue;
+      }
+      if (DshWebHost.#shared && !DshWebHost.#shared.closed) {
+        DshWebHost.#refs++;
+        return DshWebHost.#shared;
+      }
+      if (!DshWebHost.#starting) {
+        DshWebHost.#starting = (async () => {
+          const host = new DshWebHost(diagnostic);
+          try { await host.#start(); DshWebHost.#shared = host; }
+          catch (error) { await host.stop(); throw error; }
+        })().finally(() => { DshWebHost.#starting = null; });
+      }
+      await DshWebHost.#starting;
     }
-    if (DshWebHost.#starting) await DshWebHost.#starting;
-    DshWebHost.#refs++;
-    return DshWebHost.#shared;
   }
 
   static async release() {
@@ -82,6 +89,7 @@ class DshWebHost {
     this.cookie = null;
     this.rpcSeq = 1;
     this.ws = null;
+    this.closed = false;
     this.streams = new Map(); // streamId -> { onItem, onEnd, onError }
     this.clientId = null;
     this.eventListeners = new Set(); // $events 帧监听（waterfall/emit）
@@ -188,10 +196,12 @@ class DshWebHost {
       }
     };
     ws.onclose = () => {
+      this.closed = true;
+      if (DshWebHost.#shared === this) DshWebHost.#shared = null;
       const error = new Error("dsh web 连接已断开");
-      for (const stream of this.streams.values()) stream.onError?.(error);
+      for (const stream of this.streams.values()) { try { stream.onError?.(error); } catch {} }
       this.streams.clear();
-      for (const listener of this.eventListeners) listener({ type: "closed" });
+      for (const listener of [...this.eventListeners]) { try { listener({ type: "closed" }); } catch {} }
     };
   }
 

@@ -15,6 +15,8 @@ class JsonlProcess {
     this.pending = new Map();
     this.nextId = 1;
     this.hooks = hooks;
+    this.exited = false;
+    this.exitError = null;
     // jsonrpc: false = 纯 {id, method, params} 帧（省略 "jsonrpc" 字段）。
     // ZCode app-server 的 zod 校验把 "jsonrpc" 当 unrecognized key 拒收。
     this.jsonrpc = options.jsonrpc !== false;
@@ -23,12 +25,13 @@ class JsonlProcess {
     this.child = spawn(command, args, { windowsHide: true, ...spawnOptions, stdio: ["pipe", "pipe", "pipe"] });
     // 子进程异常退出/管道破裂时，迟到的 stdin.write 会在流上异步抛 EPIPE；
     // Writable 无 error 监听会被 Node 当作未捕获异常直接 crash 宿主进程。
-    // 真实失败由 exit/error 路径统一结算，这里仅吞掉管道噪声。
+    // 真实失败由 close/error 路径统一结算，这里仅吞掉管道噪声。
     this.child.stdin.on("error", (error) => this.hooks.onDiagnostic?.(`stdin: ${error.message}`));
     this.#attachReader(this.child.stdout, (line) => this.#dispatch(line));
     this.#attachReader(this.child.stderr, (line) => hooks.onDiagnostic?.(line));
     this.child.on("error", (error) => this.#failAll(error));
-    this.child.on("exit", (code, signal) => {
+    // 使用 close 而非 exit：保证 stdout 缓冲区中尚未派发的尾部响应帧先完整送达，再结算剩余挂起请求
+    this.child.on("close", (code, signal) => {
       const error = new Error(`Harness 进程已退出 (${code ?? signal ?? "unknown"})`);
       // 确定性失败标记：harness 二进制在应答挂起请求前就退出。调用方用它抑制重试循环。
       error.harnessExited = true;
@@ -59,6 +62,7 @@ class JsonlProcess {
     let value;
     try { value = JSON.parse(line); }
     catch { this.hooks.onDiagnostic?.(`Non-JSON stdout: ${line.slice(0, 500)}`); return; }
+    if (!value || typeof value !== "object") return;
     // Agent → Client 请求（JSON-RPC，带 method 和 id），需要回复
     // Pi RPC extension_ui_request also carries id + method, but is an event
     // handled by the Pi adapter, not a JSON-RPC request to answer here.
@@ -93,6 +97,9 @@ class JsonlProcess {
 
   /** JSON-RPC 请求（DSH/ACP）；纯帧模式下省略 jsonrpc 字段（ZCode） */
   request(method, params) {
+    if (this.exited || this.child.stdin.destroyed) {
+      return Promise.reject(this.exitError ?? new Error("Harness 进程已退出"));
+    }
     const id = this.nextId++;
     this.#write(this.jsonrpc ? { jsonrpc: "2.0", id, method, params } : { id, method, params });
     return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
@@ -103,6 +110,9 @@ class JsonlProcess {
 
   /** Pi 命令式请求 */
   command(payload) {
+    if (this.exited || this.child.stdin.destroyed) {
+      return Promise.reject(this.exitError ?? new Error("Harness 进程已退出"));
+    }
     const id = String(this.nextId++);
     this.#write({ id, ...payload });
     return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
@@ -114,6 +124,9 @@ class JsonlProcess {
   stop() { void terminateTree(this.child.pid); }
 
   #failAll(error) {
+    if (this.exited) return;
+    this.exited = true;
+    this.exitError = error;
     for (const { reject } of this.pending.values()) reject(error);
     this.pending.clear();
     this.hooks.onExit?.(error);

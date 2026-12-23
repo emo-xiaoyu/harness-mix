@@ -17,6 +17,7 @@ module.exports = piFamily({
   sessionLaunchArgs: (thread) => (thread.restore && (thread.nativeSessionFile || thread.nativeSessionId)
     ? ['--resume', thread.nativeSessionFile || thread.nativeSessionId]
     : []),
+  forkLaunchArgs: (sourceThread) => ['--fork', sourceThread.nativeSessionId],
 });
 module.exports.manifest.integrations = {
   mcp: false,

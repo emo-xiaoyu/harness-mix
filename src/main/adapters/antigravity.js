@@ -689,7 +689,8 @@ process.stdin.on("end", () => {
         } catch { unavailable(); }
       });
     });
-    request.setTimeout(Number(process.env.HARNESSMIX_AGY_QUESTION_TIMEOUT_MS) + 5000, unavailable);
+    const hookTimeout = Number(process.env.HARNESSMIX_AGY_QUESTION_TIMEOUT_MS);
+    request.setTimeout((Number.isFinite(hookTimeout) && hookTimeout > 0 ? hookTimeout : 600000) + 5000, unavailable);
     request.on("error", unavailable);
     request.end(input);
   } catch { unavailable(); }
@@ -743,7 +744,7 @@ class QuestionBridge {
                 {
                   type: 'command',
                   command: hookCmd,
-                  timeout: Math.ceil(options.timeoutMs / 1000) + 15,
+                  timeout: Math.ceil(bridge.timeoutMs / 1000) + 15,
                 },
               ],
             },
@@ -756,7 +757,7 @@ class QuestionBridge {
     bridge.environment = {
       HARNESSMIX_AGY_QUESTION_TOKEN: bridge.token,
       HARNESSMIX_AGY_QUESTION_URL: `http://127.0.0.1:${port}/question`,
-      HARNESSMIX_AGY_QUESTION_TIMEOUT_MS: String(options.timeoutMs),
+      HARNESSMIX_AGY_QUESTION_TIMEOUT_MS: String(bridge.timeoutMs),
       HARNESSMIX_AGY_QUESTION_APPROVALS: options.approvals ? '1' : '0',
       HARNESSMIX_AGY_QUESTION_NODE: `"${process.execPath.replaceAll('\\', '/')}"`,
       HARNESSMIX_AGY_QUESTION_CLIENT: `"${clientPath.replaceAll('\\', '/')}"`,
@@ -817,7 +818,7 @@ class QuestionBridge {
       this.emit({
         kind: 'approval',
         requestId,
-        method: q.options?.length ? undefined : 'input',
+        method: q.options?.length ? 'select' : 'input',
         title: 'Antigravity 提问',
         message: q.question,
         options: (q.options || []).map((opt) => ({ id: opt, label: opt })),
