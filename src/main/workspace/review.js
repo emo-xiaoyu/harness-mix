@@ -11,8 +11,14 @@ class ReviewStore {
     this.cache.set(record.id, record);
     await fs.mkdir(this.directory, { recursive: true });
     const file = this.file(record.id);
-    await fs.writeFile(file + '.tmp', JSON.stringify(record));
-    await fs.rename(file + '.tmp', file);
+    const tmpFile = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+    try {
+      await fs.writeFile(tmpFile, JSON.stringify(record));
+      await fs.rename(tmpFile, file);
+    } catch (error) {
+      await fs.unlink(tmpFile).catch(() => {});
+      throw error;
+    }
   }
   async load(id) {
     if (this.cache.has(id)) return this.cache.get(id);
@@ -31,6 +37,8 @@ class ReviewStore {
     const record = await this.load(id);
     if (!record.baseline) return record;
     const after = await snapshot(record.root, record.lastSnapshot?.files || record.baseline.files);
+    // finish() may have settled and stripped baseline/lastSnapshot while snapshot() was awaiting.
+    if (!record.baseline || record.endedAt) return record;
     record.lastSnapshot = after;
     record.changes = [];
     const previousNames = new Set(record.baseline.names), currentNames = new Set(after.names);

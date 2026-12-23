@@ -85,7 +85,7 @@ class VerificationGates {
   // Apply 路径的零配置安全网：线程策略为 off 时仍跑一遍内建本地检查（advisory）。
   // 不跑用户命令、不写 latestReport、不发 verification.updated——显式策略
   // （advisory/required）的语义完全不变；返回的报告只附在 apply 结果里。
-  advisory(thread) {
+  async advisory(thread) {
     if (this.policy(thread).mode !== 'off') return null;
     if (this.running.has(thread.id)) return this.running.get(thread.id);
     const task = this.#run(thread, undefined, { schemaVersion: 1, mode: 'advisory', autoRun: false, checks: { ...DEFAULT_CHECKS }, commands: [] }, false)

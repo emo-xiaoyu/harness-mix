@@ -15,13 +15,13 @@ class Store {
     this.pendingData = null;
     this.pendingResolvers = [];
     this.pendingRejecters = [];
+    this.drainWaiters = [];
   }
 
   async load() {
-    if (this.writing || this.pendingData) {
-      await new Promise((resolve, reject) => {
-        this.pendingResolvers.push(resolve);
-        this.pendingRejecters.push(reject);
+    while (this.writing || this.pendingData) {
+      await new Promise((resolve) => {
+        this.drainWaiters.push(resolve);
       });
     }
     await fs.mkdir(this.directory, { recursive: true });
@@ -55,41 +55,47 @@ class Store {
   async #drain() {
     if (this.writing) return;
     this.writing = true;
-    while (this.pendingData) {
-      const data = this.pendingData;
-      this.pendingData = null;
-      const resolvers = this.pendingResolvers;
-      const rejecters = this.pendingRejecters;
-      this.pendingResolvers = [];
-      this.pendingRejecters = [];
-      const tmpFile = `${this.file}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-      try {
-        const payload = this.schemaVersion == null
-          ? data
-          : { schemaVersion: this.schemaVersion, savedAt: Date.now(), threads: data };
-        const contents = JSON.stringify(payload, null, 2);
-        await fs.mkdir(this.directory, { recursive: true });
-        await fs.writeFile(tmpFile, contents);
-        if (this.backupPending) {
-          await fs.copyFile(this.file, `${this.file}.bak`).catch((error) => {
-            if (error.code !== 'ENOENT') throw error;
-          });
-        }
-        for (let attempt = 0; ; attempt++) {
-          try { await fs.rename(tmpFile, this.file); break; }
-          catch (error) {
-            if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt === 9) throw error;
-            await new Promise(resolve => setTimeout(resolve, 50));
+    try {
+      while (this.pendingData) {
+        const data = this.pendingData;
+        this.pendingData = null;
+        const resolvers = this.pendingResolvers;
+        const rejecters = this.pendingRejecters;
+        this.pendingResolvers = [];
+        this.pendingRejecters = [];
+        const tmpFile = `${this.file}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+        try {
+          const payload = this.schemaVersion == null
+            ? data
+            : { schemaVersion: this.schemaVersion, savedAt: Date.now(), threads: data };
+          const contents = JSON.stringify(payload, null, 2);
+          await fs.mkdir(this.directory, { recursive: true });
+          await fs.writeFile(tmpFile, contents);
+          if (this.backupPending) {
+            await fs.copyFile(this.file, `${this.file}.bak`).catch((error) => {
+              if (error.code !== 'ENOENT') throw error;
+            });
           }
+          for (let attempt = 0; ; attempt++) {
+            try { await fs.rename(tmpFile, this.file); break; }
+            catch (error) {
+              if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt === 9) throw error;
+              await new Promise(resolve => setTimeout(resolve, 50));
+            }
+          }
+          this.backupPending = false;
+          for (const r of resolvers) r();
+        } catch (error) {
+          await fs.unlink(tmpFile).catch(() => {});
+          for (const r of rejecters) r(error);
         }
-        this.backupPending = false;
-        for (const r of resolvers) r();
-      } catch (error) {
-        await fs.unlink(tmpFile).catch(() => {});
-        for (const r of rejecters) r(error);
       }
+    } finally {
+      this.writing = false;
+      const waiters = this.drainWaiters;
+      this.drainWaiters = [];
+      for (const resolve of waiters) resolve();
     }
-    this.writing = false;
   }
 }
 

@@ -239,7 +239,7 @@ class HostRuntime {
     if (onCreated) await onCreated(thread);
     this.#broadcast();
     for (const listener of this.listeners) listener({ type: "thread-created", thread });
-    await this.#open(thread, adapter);
+    await this.#ensureOpen(thread);
     return thread;
   }
 
@@ -318,7 +318,7 @@ class HostRuntime {
     const review = await reviewWorkspace(thread.workspace);
     const result = await applyWorkspace(thread.workspace, digest || review.digest);
     // off 策略下的零配置安全网：结果附一次 advisory 验证（不阻断、不改门禁语义）
-    const advisory = await this.verificationGates.advisory(thread).catch(() => null);
+    const advisory = await Promise.resolve(this.verificationGates.advisory(thread)).catch(() => null);
     if (advisory) result.verification = { mode: 'advisory', status: advisory.status, checks: advisory.checks };
     this.#notify('status', '已成功将隔离分支改动应用到主项目', thread.id);
     await this.#save();
@@ -362,6 +362,12 @@ class HostRuntime {
       if (this.sendTickets.get(threadId) === ticket) {
         this.sending.delete(threadId);
         this.sendTickets.delete(threadId);
+      }
+      const cancelled = this.cancelRequests.get(threadId);
+      if (cancelled instanceof Set) {
+        cancelled.delete(ticket);
+        if (!cancelled.size) this.cancelRequests.delete(threadId);
+      } else if (cancelled === ticket) {
         this.cancelRequests.delete(threadId);
       }
     }
@@ -473,22 +479,22 @@ class HostRuntime {
       }
       this.#notifyConcurrentCwd(thread);
     }
+    // 会话打开/prompt 组装期间用户已按停止（cancel 时 Turn 尚未开始，原生侧无从 abort）：
+    // 本代发送直接结算取消、不再投递。若取消后用户已重发且新回合已在运行，旧 send 不得
+    // 改动 messages / verificationGates 或再 turnStarted——那会把孤儿用户消息楔入新回合
+    // 或把新回合挤出 lastTurn；此时直接静默退出，把投影权交给新回合。
+    const cancelSet = this.cancelRequests.get(thread.id);
+    const cancelledBeforeTurn = cancelSet instanceof Set ? cancelSet.delete(ticket) : cancelSet === ticket;
+    if (cancelSet instanceof Set) { if (!cancelSet.size) this.cancelRequests.delete(thread.id); }
+    else if (cancelledBeforeTurn) this.cancelRequests.delete(thread.id);
+    if (cancelledBeforeTurn && this.execution.isRunning(thread.id)) {
+      return;
+    }
     this.verificationGates.invalidate(thread);
     thread.messages.push({ id: randomUUID(), role: "user", text: text ?? '', at: Date.now(), ...(prepared.meta.length ? { attachments: prepared.meta } : {}), ...(hasConcurrentTurn ? { concurrent: true } : {}) });
     thread.updatedAt = Date.now();
     delete thread.error;
     delete thread.errorKind;
-    // 会话打开/prompt 组装期间用户已按停止（cancel 时 Turn 尚未开始，原生侧无从 abort）：
-    // 本代发送直接结算取消、不再投递。若取消后用户已重发且新回合已在运行，旧 send 不得
-    // 再 turnStarted——那会把新回合挤出 lastTurn，使新发送在投递前自查时误判空闲而丢消息；
-    // 此时静默退出，把投影权交给新回合。
-    const cancelledBeforeTurn = this.cancelRequests.get(thread.id) === ticket;
-    if (cancelledBeforeTurn) this.cancelRequests.delete(thread.id);
-    if (cancelledBeforeTurn && this.execution.isRunning(thread.id)) {
-      await this.#save();
-      this.#broadcast();
-      return;
-    }
     const turn = this.execution.turnStarted(thread, displayPrompt);
     if (cancelledBeforeTurn) this.#applyEvent({ threadId, event: { kind: 'completed', stopReason: 'cancelled' } });
     this.turnActivity.set(thread.id, Date.now());
@@ -587,8 +593,16 @@ class HostRuntime {
   async cancel(threadId, { interrupt = false } = {}) {
     const thread = this.threads.find(t => t.id === threadId);
     if (interrupt) this.collaboration.interruptOwners.add(threadId);
-    // send 进行中（会话恢复 / prompt 尚未投递）时 abort 可能落空：按票据登记取消请求，由 #send 在投递前结算
-    if (this.sending.has(threadId)) this.cancelRequests.set(threadId, this.sendTickets.get(threadId));
+    // send 进行中（会话恢复 / prompt 尚未投递）时 abort 可能落空：按票据集合登记取消请求，
+    // 由 #send 在投递前结算，连续取消不会覆盖上一代仍在等待的票据
+    if (this.sending.has(threadId)) {
+      const ticket = this.sendTickets.get(threadId);
+      if (ticket !== undefined) {
+        let set = this.cancelRequests.get(threadId);
+        if (!(set instanceof Set)) { set = new Set(); this.cancelRequests.set(threadId, set); }
+        set.add(ticket);
+      }
+    }
     // If this thread is a collaboration child task, stop its job through the shared
     // settle path so the team graph (task/member status) is unwedged too — a bare
     // status write here previously left the team task in_progress forever.
@@ -599,6 +613,7 @@ class HostRuntime {
     }
     // Record the user's cancellation immediately so UI and Core become idle without waiting on subtasks
     if (thread && this.execution.isRunning(thread.id)) this.#applyEvent({ threadId, event: { kind: 'completed', stopReason: 'cancelled' } });
+    const cancelledTurnId = this.execution.lastTurn(threadId)?.id ?? null;
     // 立即放锁让用户可以重发；同时作废旧 send 的票据，其 finally 不得误删新发送的锁
     this.sending.delete(threadId);
     this.sendTickets.delete(threadId);
@@ -610,10 +625,13 @@ class HostRuntime {
       ]);
     } catch {} finally { if (interrupt) this.collaboration.interruptOwners.delete(threadId); }
     const session = this.sessions.get(threadId);
-    if (session) await Promise.race([session.adapter.cancel(session), new Promise(r => setTimeout(r, 2_000))]).catch(() => {});
+    const superseded = this.sending.has(threadId) || (this.execution.lastTurn(threadId)?.id ?? null) !== cancelledTurnId;
+    if (session && !superseded) {
+      await Promise.race([session.adapter.cancel(session), new Promise(r => setTimeout(r, 2_000))]).catch(() => {});
+    }
     if (thread?.reviewPending) {
       thread.reviewPending = false;
-      await this.#save();
+      await this.#save().catch(() => {});
       this.#broadcast();
     }
   }
@@ -1041,13 +1059,22 @@ class HostRuntime {
 
   async removeThread(threadId) {
     const thread = this.#requireThread(threadId);
+    const monitor = this.reviewMonitors.get(threadId);
+    if (monitor) {
+      monitor.closed = true;
+      clearInterval(monitor.timer);
+      clearTimeout(monitor.nudgeTimer);
+      this.reviewMonitors.delete(threadId);
+    }
+    this.turnActivity.delete(threadId);
+    this.cancelRequests.delete(threadId);
+    this.threads = this.threads.filter((t) => t.id !== threadId);
     const session = this.sessions.get(threadId);
     if (session) { await session.adapter.close(session).catch(() => {}); this.sessions.delete(threadId); }
     if (thread.workspace?.mode === 'worktree') {
       await removeWorkspace(thread.workspace).catch(() => {});
     }
     await this.store.markRemoved(threadId);
-    this.threads = this.threads.filter((t) => t.id !== threadId);
     await this.collaboration.forgetThread(threadId).catch(() => {});
     await this.#save();
     await this.store.remove(threadId);
@@ -1156,6 +1183,10 @@ class HostRuntime {
         emit: (event) => event && this.#applyEvent({ threadId: thread.id, event }),
         diagnostic: (message) => this.#notify("info", `[${adapter.manifest.id}] ${message}`.slice(0, 300)),
       });
+      if (!this.threads.some(t => t.id === thread.id)) {
+        await adapter.close(session).catch(() => {});
+        return;
+      }
       session.integrationServers = integrations.records;
       session.integrationCwd = integrations.cwd;
       thread.nativeSessionId = session.nativeSessionId ?? thread.nativeSessionId;
@@ -1280,13 +1311,13 @@ class HostRuntime {
           await this.#save();
           this.#broadcast();
         }
-      });
+      }).catch(() => {});
       this.reviewTasks.add(task);
       void task.finally(() => this.reviewTasks.delete(task));
     }
     const structural = !['text-delta', 'thinking-delta', 'usage'].includes(event.kind);
     if (structural) {
-      void this.#save();
+      void this.#save().catch(() => {});
       this.#broadcast();
     } else {
       this.#saveSoon();
@@ -1324,7 +1355,10 @@ class HostRuntime {
     if (!child) child = await this.importNativeSession({ harnessId: parent.harnessId, nativeSessionId: nativeId,
       parentThreadId: parent.id, nativeReadOnly: true, cwd: parent.cwd,
       title: event.title || '原生子代理', updatedAt: Date.now(), messages: [] });
-    if (child._storageStub) this.store.hydrateInto(child);
+    if (child._storageStub) {
+      this.store.hydrateInto(child);
+      if (!this.core.getThread(child.id)) this.execution.threadCreated(child);
+    }
     if (child.parentThreadId !== parent.id || !child.nativeReadOnly) return;
     const source = Array.isArray(event.messages) ? event.messages : [];
     // A child can finish an assistant message without changing the message
@@ -1455,7 +1489,7 @@ class HostRuntime {
 
   #saveSoon() {
     if (this.saveTimer) return;
-    this.saveTimer = setTimeout(() => { this.saveTimer = null; void this.#save(); }, 500);
+    this.saveTimer = setTimeout(() => { this.saveTimer = null; void this.#save().catch(() => {}); }, 500);
   }
 }
 
