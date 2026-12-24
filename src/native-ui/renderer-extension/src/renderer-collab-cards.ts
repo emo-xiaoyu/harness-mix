@@ -20,10 +20,129 @@ export interface CollabCardPayload {
 
 export interface CollabCardOptions {
   openThread?: (threadId: HostThreadId) => Promise<void>;
-  reviewWorkspace?: (threadId: string) => Promise<{ patch: string; digest: string; hasConflict?: boolean; conflictingFiles?: string[] }>;
+  reviewWorkspace?: (threadId: string) => Promise<{
+    patch: string;
+    digest: string;
+    hasConflict?: boolean;
+    conflictingFiles?: string[];
+  }>;
   applyWorkspace?: (threadId: string, digest?: string) => Promise<{ patch: string; digest: string }>;
   continueCollab?: (threadId: string, taskId?: string) => Promise<unknown>;
 }
+
+const COLLAB_CARD_STYLE = `
+.harness-mix-collab-actions {
+  --hmc-border: color-mix(in srgb, currentColor 12%, transparent);
+  --hmc-border-strong: color-mix(in srgb, currentColor 22%, transparent);
+  --hmc-surface: color-mix(in srgb, currentColor 4%, transparent);
+  --hmc-hover: color-mix(in srgb, currentColor 8%, transparent);
+  --hmc-muted: color-mix(in srgb, currentColor 58%, transparent);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--hmc-border);
+  background: var(--hmc-surface);
+  font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", system-ui, sans-serif;
+  color: inherit;
+}
+.hmc-agent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 2px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--hmc-border);
+  background: Canvas;
+  font-size: 11.5px;
+  font-weight: 620;
+}
+.hmc-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 620;
+  color: var(--hmc-tone, var(--hmc-muted));
+  background: color-mix(in srgb, var(--hmc-tone, currentColor) 12%, transparent);
+}
+.hmc-branch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--hmc-muted);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.hmc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--hmc-border);
+  background: Canvas;
+  color: inherit;
+  font: 560 12px inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color .14s ease, border-color .14s ease;
+}
+.hmc-btn:hover:not(:disabled) {
+  background: var(--hmc-hover);
+  border-color: var(--hmc-border-strong);
+}
+.hmc-btn:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+.hmc-btn-amber {
+  border-color: color-mix(in srgb, #d97706 34%, transparent);
+  background: color-mix(in srgb, #d97706 9%, transparent);
+  color: #d97706;
+}
+.hmc-btn-amber:hover:not(:disabled) {
+  background: color-mix(in srgb, #d97706 15%, transparent);
+}
+.hmc-btn-green {
+  border-color: color-mix(in srgb, #16a34a 36%, transparent);
+  background: color-mix(in srgb, #16a34a 9%, transparent);
+  color: #16a34a;
+}
+.hmc-btn-green:hover:not(:disabled) {
+  background: color-mix(in srgb, #16a34a 15%, transparent);
+}
+.hmc-error-note {
+  width: 100%;
+  font-size: 11.5px;
+  color: #dc2626;
+  padding: 4px 2px 0;
+}
+.harness-mix-collab-diff-wrap {
+  width: 100%;
+  display: none;
+  margin-top: 4px;
+}
+`;
+
+const STATUS_META: Record<string, { label: string; color: string }> = {
+  completed: { label: "已完成", color: "#16a34a" },
+  running: { label: "执行中", color: "#2563eb" },
+  working: { label: "执行中", color: "#2563eb" },
+  in_progress: { label: "执行中", color: "#2563eb" },
+  interrupted: { label: "已中断", color: "#d97706" },
+  failed: { label: "失败", color: "#dc2626" },
+  cancelled: { label: "已取消", color: "#71717a" },
+};
 
 /** Locate the embedded task JSON inside a transcript block, if any. */
 export function parseCollabPayload(text: string): CollabCardPayload | null {
@@ -50,7 +169,10 @@ export function parseCollabPayload(text: string): CollabCardPayload | null {
     else if (ch === "{") depth += 1;
     else if (ch === "}") {
       depth -= 1;
-      if (depth === 0) { end = index + 1; break; }
+      if (depth === 0) {
+        end = index + 1;
+        break;
+      }
     }
   }
   if (end < 0) return null;
@@ -60,7 +182,18 @@ export function parseCollabPayload(text: string): CollabCardPayload | null {
     // 转录内嵌 JSON 是不可信内容（任何被模型读取/回显的文本都能注入）：
     // 只保留已知字段、必须为 string、长度封顶，杜绝类型混淆与超长负载
     const payload: CollabCardPayload = {};
-    for (const key of ["task_id", "parent_thread_id", "child_thread_id", "agent_type", "status", "display_status", "task", "result", "digest", "branch"] as const) {
+    for (const key of [
+      "task_id",
+      "parent_thread_id",
+      "child_thread_id",
+      "agent_type",
+      "status",
+      "display_status",
+      "task",
+      "result",
+      "digest",
+      "branch",
+    ] as const) {
       const value = raw[key];
       if (typeof value === "string") payload[key] = value.slice(0, 2000);
     }
@@ -90,7 +223,7 @@ function escapeHtml(text: string): string {
 
 /** Render a unified diff as colored, escaped HTML rows. */
 export function formatDiffHtml(diff: string): string {
-  if (!diff) return '<div style="padding:8px;color:#888;font-size:12px">暂无文件改动</div>';
+  if (!diff) return '<div style="padding:10px;opacity:.6;font-size:12px">暂无文件改动</div>';
   const rows = diff.split(/\r?\n/).map((line) => {
     let background = "transparent";
     let color = "inherit";
@@ -104,9 +237,9 @@ export function formatDiffHtml(diff: string): string {
       background = "#8888881a";
       color = "#64748b";
     }
-    return `<div style="background:${background};color:${color};padding:1px 8px;font-family:ui-monospace,monospace;white-space:pre">${escapeHtml(line) || " "}</div>`;
+    return `<div style="background:${background};color:${color};padding:1px 10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre">${escapeHtml(line) || " "}</div>`;
   });
-  return `<div style="font-size:12px;line-height:1.45;max-height:360px;overflow:auto;border-radius:6px;border:1px solid #8883;background:#0001;margin-top:6px">${rows.join("")}</div>`;
+  return `<div style="font-size:12px;line-height:1.5;max-height:360px;overflow:auto;border-radius:8px;border:1px solid color-mix(in srgb,currentColor 12%,transparent);background:Canvas;margin-top:4px;padding:4px 0">${rows.join("")}</div>`;
 }
 
 function errorMessage(error: unknown): string {
@@ -117,20 +250,26 @@ export function installCollabCards(options: CollabCardOptions = {}) {
   if (typeof document === "undefined") {
     return { scan: () => {}, dispose: () => {} };
   }
+  let style: HTMLStyleElement | null = null;
+  const styleHost = document.head || document.documentElement;
+  if (typeof document.createElement === "function" && styleHost && typeof styleHost.append === "function") {
+    style = document.createElement("style");
+    style.dataset.harnessMixCollabStyle = "true";
+    style.textContent = COLLAB_CARD_STYLE;
+    styleHost.append(style);
+  }
+
   let disposed = false;
   const alreadyEnhanced = new WeakSet<Element>();
   const jumpToThread = options.openThread ?? ((threadId: HostThreadId) => openRendererThread(threadId));
 
   const buildResumeControl = (payload: CollabCardPayload): HTMLElement | null => {
-    // Interrupted delegation: one click resumes it (the Host injects a resume
-    // turn into the lead thread as the user).
     if (payload.status !== "interrupted" || !payload.parent_thread_id || !options.continueCollab) {
       return null;
     }
     const resumeBtn = document.createElement("button");
     resumeBtn.type = "button";
-    resumeBtn.className = "harness-mix-collab-resume";
-    resumeBtn.style.cssText = "display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:6px;border:1px solid #c1702266;background:#c170221a;color:#c17022;font:inherit;cursor:pointer;font-size:12px;font-weight:500";
+    resumeBtn.className = "harness-mix-collab-resume hmc-btn hmc-btn-amber";
     resumeBtn.textContent = "▶ 恢复此任务";
     resumeBtn.title = "恢复中断的委派：主导者会收到恢复指令（不重放已完成副作用）";
     resumeBtn.addEventListener("click", async (clickEvent) => {
@@ -154,8 +293,7 @@ export function installCollabCards(options: CollabCardOptions = {}) {
     const childId = payload.child_thread_id;
     const jumpBtn = document.createElement("button");
     jumpBtn.type = "button";
-    jumpBtn.className = "harness-mix-collab-jump";
-    jumpBtn.style.cssText = "display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:6px;border:1px solid #8884;background:#8881;color:inherit;font:inherit;cursor:pointer;font-size:12px";
+    jumpBtn.className = "harness-mix-collab-jump hmc-btn";
     // agent 来自转录内嵌 JSON（不可信内容），绝不能进 innerHTML —— 用 textContent 构建
     const jumpLabel = document.createElement("span");
     jumpLabel.append("↗ 查看 ");
@@ -179,51 +317,50 @@ export function installCollabCards(options: CollabCardOptions = {}) {
     return jumpBtn;
   };
 
-  const buildWorkspaceControls = (payload: CollabCardPayload): HTMLElement[] => {
+  const buildWorkspaceControls = (payload: CollabCardPayload, errorSlot: HTMLElement): HTMLElement[] => {
     if (!payload.diff && payload.workspace?.mode !== "worktree") return [];
     const parts: HTMLElement[] = [];
 
     const diffContainer = document.createElement("div");
     diffContainer.className = "harness-mix-collab-diff-wrap";
-    diffContainer.style.cssText = "width:100%;display:none;margin-top:6px";
     if (payload.diff) {
       diffContainer.innerHTML = formatDiffHtml(payload.diff);
     }
 
     const toggleDiffBtn = document.createElement("button");
     toggleDiffBtn.type = "button";
-    toggleDiffBtn.className = "harness-mix-collab-diff-toggle";
-    toggleDiffBtn.style.cssText = "display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:6px;border:1px solid #8884;background:#8881;color:inherit;font:inherit;cursor:pointer;font-size:12px";
-    toggleDiffBtn.textContent = "🔍 查看产物 Diff";
+    toggleDiffBtn.className = "harness-mix-collab-diff-toggle hmc-btn";
+    toggleDiffBtn.textContent = "查看产物 Diff";
     toggleDiffBtn.addEventListener("click", async (clickEvent) => {
       clickEvent.preventDefault();
       clickEvent.stopPropagation();
-      const isHidden = diffContainer.style.display === "none";
+      const isHidden = diffContainer.style.display !== "block";
       if (isHidden && !diffContainer.innerHTML.trim() && payload.child_thread_id && options.reviewWorkspace) {
         toggleDiffBtn.textContent = "加载 Diff 中…";
         try {
           const review = await options.reviewWorkspace(payload.child_thread_id);
           diffContainer.innerHTML = formatDiffHtml(review.patch);
         } catch (err) {
-          // 错误消息可能携带服务端/CLI 回显，textContent 注入而非 innerHTML
           const failNote = document.createElement("div");
-          failNote.style.cssText = "padding:8px;color:#ef4444;font-size:12px";
-          failNote.textContent = `加载 Diff 失败: ${errorMessage(err)}`;
+          failNote.className = "hmc-error-note";
+          failNote.textContent = `加载 Diff 失败：${errorMessage(err)}`;
           diffContainer.replaceChildren(failNote);
         }
       }
       diffContainer.style.display = isHidden ? "block" : "none";
-      toggleDiffBtn.textContent = isHidden ? "收起产物 Diff" : "🔍 查看产物 Diff";
+      toggleDiffBtn.textContent = isHidden ? "收起产物 Diff" : "查看产物 Diff";
     });
-    parts.push(toggleDiffBtn, diffContainer);
+    parts.push(toggleDiffBtn);
 
     const canApply =
-      payload.workspace?.mode === "worktree" && !payload.applied && options.applyWorkspace && payload.child_thread_id;
+      payload.workspace?.mode === "worktree" &&
+      !payload.applied &&
+      options.applyWorkspace &&
+      payload.child_thread_id;
     if (canApply) {
       const applyBtn = document.createElement("button");
       applyBtn.type = "button";
-      applyBtn.className = "harness-mix-collab-apply";
-      applyBtn.style.cssText = "display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:6px;border:1px solid #16a34a88;background:#16a34a1a;color:#16a34a;font:inherit;cursor:pointer;font-size:12px;font-weight:500";
+      applyBtn.className = "harness-mix-collab-apply hmc-btn hmc-btn-green";
       applyBtn.textContent = "✓ 合并改动到主项目";
       applyBtn.title = "将该子任务的独立隔离分支改动应用到主工作区";
       applyBtn.addEventListener("click", async (clickEvent) => {
@@ -231,20 +368,22 @@ export function installCollabCards(options: CollabCardOptions = {}) {
         clickEvent.stopPropagation();
         applyBtn.disabled = true;
         applyBtn.textContent = "合并中…";
+        errorSlot.hidden = true;
         try {
           await options.applyWorkspace!(payload.child_thread_id!, payload.digest);
           applyBtn.textContent = "✓ 已应用";
-          applyBtn.style.border = "1px solid #8884";
-          applyBtn.style.color = "#888";
+          applyBtn.classList.remove("hmc-btn-green");
           payload.applied = true;
         } catch (err) {
           applyBtn.disabled = false;
           applyBtn.textContent = "合并失败（重试）";
-          alert(`合并失败：${errorMessage(err)}`);
+          errorSlot.hidden = false;
+          errorSlot.textContent = `合并失败：${errorMessage(err)}`;
         }
       });
       parts.push(applyBtn);
     }
+    parts.push(diffContainer);
     return parts;
   };
 
@@ -254,10 +393,36 @@ export function installCollabCards(options: CollabCardOptions = {}) {
 
     const strip = document.createElement("div");
     strip.className = "harness-mix-collab-actions";
-    strip.style.cssText = "display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid #8882;font:13px system-ui";
 
     const agent = payload.agent_type || "agent";
-    strip.append(collaborationIcon(agent, agent, 18));
+    const agentPill = document.createElement("span");
+    agentPill.className = "hmc-agent-pill";
+    const agentName = document.createElement("span");
+    agentName.textContent = agent;
+    agentPill.append(collaborationIcon(agent, agent, 16), agentName);
+    strip.append(agentPill);
+
+    const statusKey = payload.display_status || payload.status || "";
+    const meta = STATUS_META[statusKey];
+    if (meta) {
+      const pill = document.createElement("span");
+      pill.className = "hmc-status-pill";
+      pill.style.setProperty("--hmc-tone", meta.color);
+      pill.textContent = meta.label;
+      strip.append(pill);
+    }
+
+    const branch = payload.workspace?.branch || payload.branch;
+    if (branch) {
+      const branchPill = document.createElement("span");
+      branchPill.className = "hmc-branch-pill";
+      branchPill.textContent = branch;
+      strip.append(branchPill);
+    }
+
+    const errorSlot = document.createElement("div");
+    errorSlot.className = "hmc-error-note";
+    errorSlot.hidden = true;
 
     const resumeControl = buildResumeControl(payload);
     if (resumeControl) strip.append(resumeControl);
@@ -265,14 +430,14 @@ export function installCollabCards(options: CollabCardOptions = {}) {
     const jumpControl = buildJumpControl(payload, agent);
     if (jumpControl) strip.append(jumpControl);
 
-    strip.append(...buildWorkspaceControls(payload));
+    strip.append(...buildWorkspaceControls(payload, errorSlot), errorSlot);
     card.append(strip);
   };
 
   const scan = () => {
     if (disposed) return;
     const candidates = document.querySelectorAll<HTMLElement>(
-      '[data-local-conversation-item-target-ids], [data-turn-key], [data-testid*="tool"], .prose, pre'
+      '[data-local-conversation-item-target-ids], [data-turn-key], [data-testid*="tool"], .prose, pre',
     );
     for (const card of candidates) {
       if (alreadyEnhanced.has(card)) continue;
@@ -283,12 +448,13 @@ export function installCollabCards(options: CollabCardOptions = {}) {
     }
   };
 
-  // 流式转录期间 DOM 每批变更都全量 querySelectorAll + 读 textContent，整体 O(n²)；
-  // 150ms 去抖合并突发变更（与 renderer-team-cards 的防抖节奏一致）
   let scanTimer: ReturnType<typeof setTimeout> | null = null;
   const scheduleScan = () => {
     if (scanTimer || disposed) return;
-    scanTimer = setTimeout(() => { scanTimer = null; scan(); }, 150);
+    scanTimer = setTimeout(() => {
+      scanTimer = null;
+      scan();
+    }, 150);
   };
 
   const observer = new MutationObserver(scheduleScan);
@@ -302,8 +468,12 @@ export function installCollabCards(options: CollabCardOptions = {}) {
     scan,
     dispose() {
       disposed = true;
-      if (scanTimer) { clearTimeout(scanTimer); scanTimer = null; }
+      if (scanTimer) {
+        clearTimeout(scanTimer);
+        scanTimer = null;
+      }
       observer.disconnect();
+      style?.remove();
       document.querySelectorAll(".harness-mix-collab-actions").forEach((node) => node.remove());
     },
   };
