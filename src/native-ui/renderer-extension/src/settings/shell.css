@@ -1397,85 +1397,523 @@ button {
   border-radius: 12px;
 }
 
+.settings-collab-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.settings-collab-readiness {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--settings-border);
+  background: var(--settings-surface);
+  color: var(--settings-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.settings-collab-readiness-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--settings-success, #16a34a);
+  flex: none;
+}
+
+.settings-collab-readiness[data-state="warn"] .settings-collab-readiness-dot {
+  background: var(--settings-warning, #d97706);
+}
+
+.settings-collab-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 16px;
+}
+
 .settings-collab-toggle {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 14px;
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--settings-surface);
+  border: 1px solid var(--settings-border);
+  border-radius: 10px;
   cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.settings-collab-toggle:hover {
+  border-color: color-mix(in srgb, var(--settings-text) 20%, transparent);
 }
 
 .settings-collab-toggle > span {
   display: grid;
-  gap: 4px;
+  gap: 3px;
+  min-width: 0;
 }
 
 .settings-collab-toggle strong {
   color: var(--settings-text);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
 }
 
 .settings-collab-toggle small {
-  color: var(--settings-muted, var(--settings-text));
-  opacity: 0.72;
+  color: var(--settings-muted);
   font-size: 12px;
-  line-height: 18px;
+  line-height: 17px;
 }
 
-.settings-collab-toggle input[type="checkbox"] {
+/* Native-feel pill switch backed by accessible checkbox */
+.settings-collab-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
   flex: none;
+  width: 38px;
+  height: 22px;
+}
+
+.settings-collab-switch input[type="checkbox"] {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.settings-collab-switch-track {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--settings-text) 18%, transparent);
+  transition: background-color 160ms ease;
+}
+
+.settings-collab-switch-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
   width: 18px;
   height: 18px;
-  accent-color: var(--settings-accent, #4c8dff);
-  cursor: pointer;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+  transition: transform 160ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
-.settings-collab-toggle input[type="checkbox"]:disabled {
+.settings-collab-switch input[type="checkbox"]:checked + .settings-collab-switch-track {
+  background: var(--settings-primary, #2563eb);
+}
+
+.settings-collab-switch input[type="checkbox"]:checked + .settings-collab-switch-track::after {
+  transform: translateX(16px);
+}
+
+.settings-collab-switch input[type="checkbox"]:focus-visible + .settings-collab-switch-track {
+  outline: 2px solid var(--settings-primary, #2563eb);
+  outline-offset: 2px;
+}
+
+.settings-collab-switch input[type="checkbox"]:disabled {
   cursor: not-allowed;
-  opacity: 0.5;
 }
 
-.settings-collab-controls {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 18px;
+.settings-collab-switch input[type="checkbox"]:disabled + .settings-collab-switch-track {
+  opacity: 0.45;
+}
+
+/* Stepper control */
+.settings-collab-stepper {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  border: 1px solid var(--settings-border);
+  border-radius: 8px;
+  background: var(--settings-panel);
+  overflow: hidden;
+}
+
+.settings-collab-stepper button {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--settings-text);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background-color 120ms ease;
+}
+
+.settings-collab-stepper button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--settings-text) 8%, transparent);
+}
+
+.settings-collab-stepper button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.settings-collab-stepper input[type="number"] {
+  width: 46px;
+  height: 28px;
+  border: 0;
+  border-left: 1px solid var(--settings-border);
+  border-right: 1px solid var(--settings-border);
+  background: transparent;
+  color: var(--settings-text);
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield;
+}
+
+.settings-collab-stepper input[type="number"]::-webkit-inner-spin-button,
+.settings-collab-stepper input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.settings-collab-controls .settings-update-summary {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+/* Team templates Master-Detail workbench */
+.settings-collab-templates-panel {
+  margin-top: 16px;
   padding: 18px;
+  gap: 14px;
 }
 
-.settings-collab-controls .settings-collab-toggle {
+.settings-collab-templates-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.settings-collab-templates-title {
+  display: grid;
+  gap: 4px;
   min-width: 0;
-  padding: 10px 12px;
-  background: var(--settings-surface);
-  border-radius: 9px;
 }
 
-.settings-collab-controls .settings-update-summary { grid-column: 1 / -1; margin: 0; }
+.settings-collab-templates-title strong {
+  color: var(--settings-text);
+  font-size: 15px;
+  font-weight: 650;
+}
 
-@media (max-width: 760px) {
-  .settings-collab-controls { grid-template-columns: minmax(0, 1fr); }
+.settings-collab-workbench {
+  display: grid;
+  grid-template-columns: minmax(250px, 37%) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.settings-collab-list-col {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.settings-collab-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings-collab-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--settings-surface);
+  border: 1px solid var(--settings-border);
+}
+
+.settings-collab-segmented button {
+  height: 25px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--settings-muted);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.settings-collab-segmented button:hover {
+  color: var(--settings-text);
+}
+
+.settings-collab-segmented button[aria-pressed="true"] {
+  background: var(--settings-panel);
+  color: var(--settings-text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.settings-collab-template-list {
+  display: grid;
+  gap: 8px;
+}
+
+.settings-collab-template-card {
+  display: grid;
+  gap: 7px;
+  padding: 12px 13px;
+  border: 1px solid var(--settings-border);
+  border-radius: 11px;
+  background: var(--settings-surface);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.settings-collab-template-card:hover {
+  border-color: color-mix(in srgb, var(--settings-text) 22%, transparent);
+}
+
+.settings-collab-template-card[data-selected="true"] {
+  background: var(--settings-panel);
+  border-color: var(--settings-primary, #2563eb);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--settings-primary, #2563eb) 28%, transparent);
+}
+
+.settings-collab-card-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.settings-collab-card-name {
+  color: var(--settings-text);
+  font-size: 13.5px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-collab-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--settings-border);
+  color: var(--settings-muted);
+  white-space: nowrap;
+}
+
+.settings-collab-badge--warn {
+  border-color: color-mix(in srgb, var(--settings-warning, #d97706) 36%, transparent);
+  background: color-mix(in srgb, var(--settings-warning, #d97706) 10%, transparent);
+  color: var(--settings-warning, #d97706);
+}
+
+.settings-collab-usage {
+  margin-left: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--settings-border);
+  background: var(--settings-panel);
+  color: var(--settings-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.settings-collab-usage:hover {
+  color: var(--settings-text);
+  border-color: color-mix(in srgb, var(--settings-text) 24%, transparent);
+}
+
+.settings-collab-card-desc {
+  color: var(--settings-muted);
+  font-size: 12px;
+  line-height: 17px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .settings-collab-template-members {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   color: var(--settings-muted);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 11.5px;
+}
+
+.settings-collab-avatar-stack {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.settings-collab-avatar-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px 2px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--settings-border);
+  background: var(--settings-panel);
+  color: var(--settings-text);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* Right detail editor pane */
+.settings-collab-editor-pane {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--settings-border);
+  border-radius: 12px;
+  background: var(--settings-surface);
+  min-width: 0;
+}
+
+.settings-collab-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.settings-collab-editor-head strong {
+  color: var(--settings-text);
+  font-size: 14.5px;
+  font-weight: 650;
+}
+
+.settings-collab-topology {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--settings-border);
+  background: var(--settings-panel);
+  font-size: 11.5px;
+  color: var(--settings-muted);
+}
+
+.settings-collab-topology-lead {
+  font-weight: 650;
+  color: var(--settings-text);
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--settings-surface);
+  border: 1px solid var(--settings-border);
+}
+
+.settings-collab-form-grid {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-collab-input-group {
+  display: grid;
+  gap: 5px;
+  color: var(--settings-muted);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+
+.settings-collab-input,
+.settings-collab-select {
+  height: 34px;
+  width: 100%;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--settings-border);
+  border-radius: 8px;
+  background: var(--settings-panel);
+  color: var(--settings-text);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.settings-collab-input:focus,
+.settings-collab-select:focus {
+  border-color: var(--settings-primary, #2563eb);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--settings-primary, #2563eb) 18%, transparent);
+}
+
+.settings-collab-members-stack {
+  display: grid;
+  gap: 10px;
 }
 
 .settings-collab-member-row {
-  grid-template-columns: repeat(3, minmax(0, 1fr)) 36px;
-  grid-template-areas: "harness model thinking remove" "name role role remove";
+  display: grid;
+  gap: 10px;
   padding: 12px;
-  background: var(--settings-surface);
+  background: var(--settings-panel);
   border: 1px solid var(--settings-border);
-  border-radius: 9px;
+  border-radius: 10px;
 }
 
-.settings-collab-member-row > :nth-child(1) { grid-area: harness; }
-.settings-collab-member-row > :nth-child(2) { grid-area: model; }
-.settings-collab-member-row > :nth-child(3) { grid-area: thinking; }
-.settings-collab-member-row > :nth-child(4) { grid-area: name; }
-.settings-collab-member-row > :nth-child(5) { grid-area: role; }
-.settings-collab-member-row > :nth-child(6) { grid-area: remove; }
+.settings-collab-member-top {
+  display: grid;
+  grid-template-columns: auto minmax(130px, 1fr) minmax(110px, 1fr) 30px;
+  gap: 8px;
+  align-items: center;
+}
+
+.settings-collab-member-bottom {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(130px, 1.1fr);
+  gap: 8px;
+  align-items: end;
+}
+
+.settings-collab-member-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--settings-border);
+  background: var(--settings-surface);
+  flex: none;
+}
 
 .settings-collab-member-field {
   display: grid;
@@ -1483,15 +1921,114 @@ button {
   gap: 4px;
   color: var(--settings-muted);
   font-size: 11px;
+  font-weight: 550;
 }
 
-.settings-collab-member-field select,
-.settings-collab-member-row input { min-width: 0; width: 100%; }
+.settings-collab-member-remove {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--settings-border);
+  background: transparent;
+  color: var(--settings-muted);
+  font-size: 15px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+
+.settings-collab-member-remove:hover:not(:disabled) {
+  color: var(--settings-danger, #dc2626);
+  border-color: color-mix(in srgb, var(--settings-danger, #dc2626) 35%, transparent);
+  background: color-mix(in srgb, var(--settings-danger, #dc2626) 8%, transparent);
+}
+
+.settings-collab-member-remove:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.settings-collab-thinking-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.settings-collab-thinking-pill {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--settings-border);
+  background: var(--settings-surface);
+  color: var(--settings-muted);
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.settings-collab-thinking-pill:hover {
+  color: var(--settings-text);
+}
+
+.settings-collab-thinking-pill[aria-pressed="true"] {
+  border-color: var(--settings-primary, #2563eb);
+  background: color-mix(in srgb, var(--settings-primary, #2563eb) 12%, transparent);
+  color: var(--settings-primary, #2563eb);
+  font-weight: 650;
+}
+
+.settings-collab-add-member {
+  width: 100%;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px dashed color-mix(in srgb, var(--settings-text) 22%, transparent);
+  background: transparent;
+  color: var(--settings-muted);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.settings-collab-add-member:hover:not(:disabled) {
+  border-color: var(--settings-primary, #2563eb);
+  color: var(--settings-text);
+  background: color-mix(in srgb, var(--settings-primary, #2563eb) 6%, transparent);
+}
+
+.settings-collab-add-member:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.settings-collab-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--settings-border);
+}
+
+@media (max-width: 860px) {
+  .settings-collab-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 
 @media (max-width: 760px) {
-  .settings-collab-member-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) 36px;
-    grid-template-areas: "harness harness remove" "model thinking remove" "name name remove" "role role remove";
+  .settings-collab-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-collab-member-top {
+    grid-template-columns: auto minmax(0, 1fr) 30px;
+  }
+  .settings-collab-member-bottom {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
