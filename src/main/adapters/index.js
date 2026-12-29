@@ -1,8 +1,10 @@
-const pi = require("./pi");
-const dsh = require("./dsh");
-const claude = require("./claude");
-const codex = require("./codex");
-const antigravity = require("./antigravity");
+'use strict';
+
+const pi = require('./pi');
+const dsh = require('./dsh');
+const claude = require('./claude');
+const codex = require('./codex');
+const antigravity = require('./antigravity');
 const opencode = require('./opencode');
 const grok = require('./grok');
 const omp = require('./omp');
@@ -16,47 +18,92 @@ const kiro = require('./kiro');
 const cursor = require('./cursor');
 const cline = require('./cline');
 const kimi = require('./kimi');
+const {
+  CUSTOM_ACP_PRESETS,
+  createCustomAcpAdapter,
+  loadCustomAcpConfigs,
+} = require('./transports/acp-registry');
 
 /**
- * Adapter 注册表：Manifest + 工厂 + Adapter + Session。
- * 维护分层：
- * - ACTIVE_REGISTRY（6 个主力持续升级维护）：Antigravity、Pi、Oh My Pi、DeepSeek Harness、Claude Code、Codex CLI
- * - FROZEN_REGISTRY（12 个兼容保留·版本冻结）：其余 12 个仅维持当前兼容基线，不再跟进上游升级
+ * Adapter 注册表（ACP-First 分层）：
+ * - ACTIVE_REGISTRY（6 个主力核心引擎）：Antigravity、Pi、Oh My Pi、DeepSeek Harness、Claude Code、Codex CLI
+ *   （其中官方 Codex 账号与线程始终走受保护原生直连通道，不经 Sidecar 接管）
+ * - FROZEN_REGISTRY（12 个轻量兼容引擎）：按需维护兼容基线，默认在 UI 折叠收纳，并支持用户通过声明式 ACP 注册表扩展
  */
 const ACTIVE_REGISTRY = [antigravity, pi, omp, dsh, claude, codex];
 const FROZEN_REGISTRY = [opencode, grok, openclaw, hermes, qoder, codebuddy, zcode, trae, kiro, cursor, cline, kimi];
 const ACTIVE_SET = new Set(ACTIVE_REGISTRY);
 const REGISTRY = [...ACTIVE_REGISTRY, ...FROZEN_REGISTRY];
-const ACTIVE_HARNESS_IDS = ACTIVE_REGISTRY.map((module) => module.manifest.id);
-const FROZEN_HARNESS_IDS = FROZEN_REGISTRY.map((module) => module.manifest.id);
+const ACTIVE_HARNESS_IDS = ACTIVE_REGISTRY.map(module => module.manifest.id);
+const FROZEN_HARNESS_IDS = FROZEN_REGISTRY.map(module => module.manifest.id);
 
-// HARNESSMIX_DISABLED_HARNESSES（设置文件持久化，逗号/空格分隔）：按 id 或别名
-// 整体摘除对应适配器——Host 的启动探测、配额、模型目录、健康刷新、账号列表都
-// 不再拉起其 CLI。典型场景：antigravity 登录态损坏时 agy 每次被拉起都会弹
-// 浏览器 OAuth 登录页，用户明确要求关闭时用此开关，删掉设置即可恢复。
+const ACP_PROTOCOL_MODES = Object.freeze({
+  codex: 'hybrid-bridge',
+  antigravity: 'native-acp',
+  dsh: 'native-acp',
+  omp: 'native-acp',
+  claude: 'hybrid-bridge',
+  pi: 'hybrid-bridge',
+});
+
 function disabledHarnessIds(env = process.env) {
   const raw = String(env.HARNESSMIX_DISABLED_HARNESSES || '');
-  return new Set(raw.split(/[\s,]+/).map((id) => id.trim().toLowerCase()).filter(Boolean));
+  return new Set(raw.split(/[\s,]+/).map(id => id.trim().toLowerCase()).filter(Boolean));
 }
 
 function isHarnessDisabled(module, disabled) {
   if (!disabled.size) return false;
   const ids = [module.manifest?.id, ...(module.manifest?.aliases || [])].filter(Boolean);
-  return ids.some((id) => disabled.has(id.toLowerCase()));
+  return ids.some(id => disabled.has(id.toLowerCase()));
 }
 
-function buildAdapters(emit, env = process.env) {
+function buildAdapters(emit, env = process.env, { dataDir } = {}) {
   const disabled = disabledHarnessIds(env);
-  return REGISTRY
-    .filter((module) => !isHarnessDisabled(module, disabled))
-    .map(({ manifest, create }) => {
-      const moduleRef = REGISTRY.find((m) => m.manifest === manifest);
-      const maintenance = ACTIVE_SET.has(moduleRef) ? 'active' : 'frozen';
-      const stampedManifest = { ...manifest, maintenance };
-      const adapter = create(emit);
-      adapter.manifest = stampedManifest;
+  const primaryOnly = env.HARNESSMIX_PRIMARY_ONLY === '1';
+  const baseModules = primaryOnly ? ACTIVE_REGISTRY : REGISTRY;
+
+  const built = baseModules
+    .filter(module => !isHarnessDisabled(module, disabled))
+    .map(moduleRef => {
+      const isPrimary = ACTIVE_SET.has(moduleRef);
+      const maintenance = isPrimary ? 'active' : 'frozen';
+      const tier = isPrimary ? 'primary' : 'compat';
+      const acpProtocolMode = moduleRef.manifest.acpProtocolMode
+        || ACP_PROTOCOL_MODES[moduleRef.manifest.id]
+        || 'custom-acp';
+      const adapter = moduleRef.create(emit);
+      adapter.manifest = {
+        ...moduleRef.manifest,
+        tier,
+        maintenance,
+        acpProtocolMode,
+      };
       return adapter;
     });
+
+  // Merge user-defined declarative custom ACP adapters (skipped if id collides with built-in)
+  const existingIds = new Set(built.map(a => a.manifest.id));
+  const customConfigs = loadCustomAcpConfigs(dataDir || env.HARNESSMIX_DATA_DIR);
+  for (const cfg of customConfigs) {
+    if (!cfg.enabled || existingIds.has(cfg.id) || disabled.has(cfg.id)) continue;
+    try {
+      const mod = createCustomAcpAdapter(cfg);
+      const adapter = mod.create(emit);
+      adapter.manifest = { ...mod.manifest };
+      built.push(adapter);
+      existingIds.add(cfg.id);
+    } catch {
+      // Ignore malformed custom ACP entry so built-in adapters still load cleanly
+    }
+  }
+  return built;
 }
 
-module.exports = { buildAdapters, disabledHarnessIds, isHarnessDisabled, ACTIVE_HARNESS_IDS, FROZEN_HARNESS_IDS };
+module.exports = {
+  buildAdapters,
+  disabledHarnessIds,
+  isHarnessDisabled,
+  ACTIVE_HARNESS_IDS,
+  FROZEN_HARNESS_IDS,
+  CUSTOM_ACP_PRESETS,
+};

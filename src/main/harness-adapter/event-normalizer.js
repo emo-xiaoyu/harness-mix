@@ -2,6 +2,7 @@
 // 第一阶段不重写任何 Adapter，只在公共入口处 normalize。
 // 本模块对 Harness 名称零感知：输入已经是 Adapter 转换后的统一事件。
 const { classifyError, codexErrorInfoKey } = require('./error-kind');
+const { normalizeAcpToolKind, extractToolLocations } = require('./acp-taxonomy');
 
 class EventNormalizer {
   /**
@@ -182,8 +183,13 @@ class EventNormalizer {
         type: 'item.started',
         itemId,
         nativeRef: legacy.toolCallId ? { toolCallId: String(legacy.toolCallId) } : undefined,
-        payload: { type: 'tool_call', title: legacy.title ?? '工具', state,
-          ...(legacy.collaboration ? { collaboration: legacy.collaboration } : {}) },
+        payload: {
+          type: 'tool_call',
+          title: legacy.title ?? '工具',
+          state,
+          acpKind: legacy.acpKind ?? normalizeAcpToolKind(legacy.toolKind, legacy.title),
+          ...(legacy.collaboration ? { collaboration: legacy.collaboration } : {}),
+        },
       }));
     }
     const patch = {};
@@ -194,6 +200,13 @@ class EventNormalizer {
       else if (legacy[k] != null) patch[k] = JSON.stringify(legacy[k]);
     }
     if (legacy.title) patch.title = legacy.title;
+    if (legacy.acpKind || legacy.toolKind || legacy.title) {
+      patch.acpKind = legacy.acpKind ?? normalizeAcpToolKind(legacy.toolKind, legacy.title);
+    }
+    const locations = Array.isArray(legacy.locations) && legacy.locations.length
+      ? legacy.locations
+      : extractToolLocations(legacy.input);
+    if (locations.length) patch.locations = locations;
     patch.state = state;
     events.push(this.#event({ type: 'item.updated', itemId, payload: patch }));
     if (state !== 'running') {
