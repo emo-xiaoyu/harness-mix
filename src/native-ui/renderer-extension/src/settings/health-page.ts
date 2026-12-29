@@ -72,7 +72,7 @@ function metricTile(document: Document, label: string, value: string, sub?: stri
   valueEl.style.fontWeight = "600";
   valueEl.style.lineHeight = "20px";
   valueEl.style.fontVariantNumeric = "tabular-nums";
-  valueEl.style.textAlign = "right";
+  valueEl.style.textAlign = "left";
   valueEl.style.overflowWrap = "anywhere";
   tile.append(labelEl, valueEl);
   if (sub !== undefined) {
@@ -81,7 +81,7 @@ function metricTile(document: Document, label: string, value: string, sub?: stri
     subEl.style.color = "var(--settings-muted)";
     subEl.style.fontSize = "11px";
     subEl.style.lineHeight = "15px";
-    subEl.style.textAlign = "right";
+    subEl.style.textAlign = "left";
     subEl.style.overflowWrap = "anywhere";
     tile.append(subEl);
   }

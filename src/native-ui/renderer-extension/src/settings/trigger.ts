@@ -231,25 +231,35 @@ export function mountRendererSettingsTrigger(
   button.title = available ? messages.settingsButtonTitle : messages.settingsUnavailableTitle;
   button.style.display = "inline-flex";
   makeFlexAndNonDrag(button);
-  button.style.height = "28px";
-  button.style.padding = "0 12px";
+  button.style.height = "26px";
+  button.style.padding = "0 9px 0 6px";
   button.style.gap = "6px";
-  button.style.border = "0";
+  button.style.border = "1px solid rgba(127, 127, 127, 0.14)";
   button.style.borderRadius = "8px";
-  button.style.background = "transparent";
+  button.style.background = "rgba(127, 127, 127, 0.04)";
   button.style.color = "inherit";
   button.style.cursor = available ? "pointer" : "not-allowed";
   button.style.opacity = available ? "1" : "0.5";
   button.style.outlineOffset = "2px";
-  button.append(createRendererSettingsBrandIcon(24, ownerDocument));
+  button.style.transition = "background-color 140ms ease, border-color 140ms ease";
+  button.append(createRendererSettingsBrandIcon(16, ownerDocument));
 
   const brandLabel = ownerDocument.createElement("span");
   brandLabel.textContent = "Harness Mix";
-  brandLabel.style.fontSize = "13px";
-  brandLabel.style.fontWeight = "600";
+  brandLabel.style.fontSize = "12px";
+  brandLabel.style.fontWeight = "500";
   brandLabel.style.lineHeight = "1";
   brandLabel.style.whiteSpace = "nowrap";
-  button.append(brandLabel);
+
+  const liveDot = ownerDocument.createElement("span");
+  liveDot.setAttribute("aria-hidden", "true");
+  liveDot.style.width = "5px";
+  liveDot.style.height = "5px";
+  liveDot.style.borderRadius = "999px";
+  liveDot.style.background = available ? "#10a37f" : "#9ca3af";
+  liveDot.style.flex = "none";
+
+  button.append(brandLabel, liveDot);
 
   const updateButton = ownerDocument.createElement("button");
   updateButton.type = "button";
@@ -281,10 +291,14 @@ export function mountRendererSettingsTrigger(
   updateButton.append(updateLabel);
 
   const onPointerEnter = (): void => {
-    if (!button.disabled) button.style.background = "rgba(127, 127, 127, 0.16)";
+    if (!button.disabled) {
+      button.style.background = "rgba(127, 127, 127, 0.1)";
+      button.style.borderColor = "rgba(127, 127, 127, 0.24)";
+    }
   };
   const onPointerLeave = (): void => {
-    button.style.background = "transparent";
+    button.style.background = "rgba(127, 127, 127, 0.04)";
+    button.style.borderColor = "rgba(127, 127, 127, 0.14)";
   };
   const onClick = (event: MouseEvent): void => {
     event.stopPropagation();

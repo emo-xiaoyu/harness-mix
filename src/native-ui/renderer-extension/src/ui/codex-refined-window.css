@@ -1,0 +1,109 @@
+/* Variant C · Codex Refined — Live Codex Desktop Main Window Chrome
+ * Scoped to `html:not([data-harness-mix-skin])` so custom skins from Skin Market
+ * take full visual precedence. Strictly preserves Codex's quiet monochrome
+ * aesthetic while elevating surface separation, borders, composer depth, and
+ * scrollbars in both Light (`data-theme="light"`) and Dark (`data-theme="dark"`).
+ */
+
+html:not([data-harness-mix-skin]) {
+  --hm-win-canvas: #ffffff;
+  --hm-win-sidebar: #f7f7f8;
+  --hm-win-surface: #ffffff;
+  --hm-win-border: rgba(13, 13, 13, 0.08);
+  --hm-win-border-strong: rgba(13, 13, 13, 0.13);
+  --hm-win-active-bg: rgba(13, 13, 13, 0.065);
+  --hm-win-bubble-bg: #f4f4f5;
+  --hm-win-bubble-border: rgba(13, 13, 13, 0.06);
+  --hm-win-composer-shadow: 0 8px 26px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --hm-win-composer-focus: 0 10px 30px rgba(15, 23, 42, 0.09), 0 0 0 1px rgba(13, 13, 13, 0.18);
+  --hm-win-scroll: rgba(13, 13, 13, 0.14);
+  --hm-win-scroll-hover: rgba(13, 13, 13, 0.26);
+}
+
+html[data-theme="dark"]:not([data-harness-mix-skin]) {
+  --hm-win-canvas: #181818;
+  --hm-win-sidebar: #141414;
+  --hm-win-surface: #212121;
+  --hm-win-border: rgba(255, 255, 255, 0.08);
+  --hm-win-border-strong: rgba(255, 255, 255, 0.14);
+  --hm-win-active-bg: rgba(255, 255, 255, 0.085);
+  --hm-win-bubble-bg: #262626;
+  --hm-win-bubble-border: rgba(255, 255, 255, 0.08);
+  --hm-win-composer-shadow: 0 14px 36px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --hm-win-composer-focus: 0 16px 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.22);
+  --hm-win-scroll: rgba(255, 255, 255, 0.15);
+  --hm-win-scroll-hover: rgba(255, 255, 255, 0.28);
+}
+
+/* Main canvas neutral ground */
+html:not([data-harness-mix-skin]) :where(
+  .main-surface,
+  .browser-main-surface,
+  [data-app-shell-main-surface="default"],
+  main[class*="_MainContentSurface_"]
+) {
+  background-color: var(--hm-win-canvas) !important;
+}
+
+/* Left sidebar quiet neutral rail with clean hairline edge */
+html:not([data-harness-mix-skin]) .app-shell-left-panel {
+  background-color: var(--hm-win-sidebar) !important;
+  border-right: 1px solid var(--hm-win-border) !important;
+}
+
+/* Active sidebar thread — quiet neutral elevated pill, zero clashing accent stripes */
+html:not([data-harness-mix-skin]) [data-app-action-sidebar-thread-active="true"] {
+  background: var(--hm-win-active-bg) !important;
+  border-radius: 8px !important;
+  font-weight: 500 !important;
+}
+
+/* Floating Composer Card — Raycast elevated geometry */
+html:not([data-harness-mix-skin]) :where(
+  [data-composer-surface-variant],
+  .composer-surface-chrome
+) {
+  background: var(--hm-win-surface) !important;
+  border: 1px solid var(--hm-win-border-strong) !important;
+  border-radius: 16px !important;
+  box-shadow: var(--hm-win-composer-shadow) !important;
+  transition: border-color 140ms ease, box-shadow 160ms ease !important;
+}
+
+html:not([data-harness-mix-skin]) :where(
+  [data-composer-surface-variant],
+  .composer-surface-chrome
+):focus-within {
+  border-color: var(--hm-win-border-strong) !important;
+  box-shadow: var(--hm-win-composer-focus) !important;
+}
+
+/* User message bubble — clean neutral stone */
+html:not([data-harness-mix-skin]) [data-user-message-bubble] {
+  background: var(--hm-win-bubble-bg) !important;
+  border: 1px solid var(--hm-win-bubble-border) !important;
+  border-radius: 16px !important;
+}
+
+/* Markdown tables */
+html:not([data-harness-mix-skin]) :where([data-markdown-table], [data-response-annotation-conversation] table) {
+  border: 1px solid var(--hm-win-border) !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+}
+
+/* Sleek hairline scrollbars */
+html:not([data-harness-mix-skin]) ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+html:not([data-harness-mix-skin]) ::-webkit-scrollbar-track {
+  background: transparent;
+}
+html:not([data-harness-mix-skin]) ::-webkit-scrollbar-thumb {
+  background: var(--hm-win-scroll);
+  border-radius: 999px;
+}
+html:not([data-harness-mix-skin]) ::-webkit-scrollbar-thumb:hover {
+  background: var(--hm-win-scroll-hover);
+}

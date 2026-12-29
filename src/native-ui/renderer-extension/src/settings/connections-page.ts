@@ -78,12 +78,39 @@ export interface RendererConnectionSnapshot {
   readonly hosts: readonly RendererConnectionHostSnapshot[];
 }
 
+export interface CustomAcpAgentConfig {
+  readonly id: string;
+  readonly name: string;
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly description?: string;
+  readonly installCommand?: string;
+  readonly enabled?: boolean;
+}
+
+export interface CustomAcpListResult {
+  readonly agents: readonly CustomAcpAgentConfig[];
+  readonly presets: readonly CustomAcpAgentConfig[];
+}
+
+export interface CustomAcpProbeResult {
+  readonly ok: boolean;
+  readonly protocolVersion?: string | number | null;
+  readonly serverInfo?: { readonly name?: string; readonly version?: string } | null;
+  readonly error?: string;
+  readonly durationMs?: number;
+}
+
 export interface RendererConnectionDiagnostics {
   snapshot(): RendererConnectionSnapshot;
   refresh(): Promise<void>;
   openWebUi?(hostId: string, agent: ExternalRendererAgent): Promise<void>;
   inspectHarness?(hostId: string, agent: ExternalRendererAgent): Promise<HarnessInspection>;
   installHarness?(hostId: string, agent: ExternalRendererAgent, options?: { terminal?: boolean }): Promise<{ success: boolean; command?: string; stdout?: string; stderr?: string; error?: string }>;
+  listCustomAcpAgents?(): Promise<CustomAcpListResult>;
+  probeCustomAcpAgent?(input: { command: string; args?: string[]; timeoutMs?: number }): Promise<CustomAcpProbeResult>;
+  saveCustomAcpAgent?(input: { id: string; name: string; command: string; args: string[]; description?: string; installCommand?: string; enabled?: boolean }): Promise<{ agents: readonly CustomAcpAgentConfig[]; saved: CustomAcpAgentConfig }>;
+  removeCustomAcpAgent?(input: { id: string }): Promise<{ agents: readonly CustomAcpAgentConfig[] }>;
   subscribe(listener: () => void): () => void;
 }
 
@@ -994,6 +1021,193 @@ function createGroupResetButton(
   return button;
 }
 
+function createCustomAcpPanel(
+  document: Document,
+  messages: RendererSettingsMessages,
+  diagnostics: RendererConnectionDiagnostics,
+): HTMLElement {
+  const zh = messages.locale === "zh-CN";
+  const panel = document.createElement("section");
+  panel.className = "settings-custom-acp";
+  panel.dataset.customAcpPanel = "true";
+
+  const head = document.createElement("div");
+  head.className = "settings-custom-acp__head";
+  const title = document.createElement("h3");
+  title.className = "settings-custom-acp__title";
+  title.textContent = zh ? "声明式 ACP 引擎接入" : "Declarative ACP Agent Registry";
+  const badge = document.createElement("span");
+  badge.className = "settings-custom-acp__badge";
+  badge.textContent = "ACP-First";
+  head.append(title, badge);
+
+  const desc = document.createElement("p");
+  desc.className = "settings-custom-acp__desc";
+  desc.textContent = zh
+    ? "通过标准 ACP（Agent Client Protocol）声明任意外部 CLI 编码代理，无需编写适配器代码；内置一键握手探测与预设。"
+    : "Register any external ACP-compatible coding CLI declaratively without custom adapter code, with live handshake probing.";
+
+  const presetsBar = document.createElement("div");
+  presetsBar.className = "settings-custom-acp__presets";
+  const listEl = document.createElement("div");
+  listEl.className = "settings-custom-acp__list";
+
+  const form = document.createElement("div");
+  form.className = "settings-custom-acp__form";
+  const makeInput = (placeholder: string, key: string): HTMLInputElement => {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "settings-custom-acp__input";
+    input.placeholder = placeholder;
+    input.dataset.customAcpField = key;
+    return input;
+  };
+  const idInput = makeInput(zh ? "引擎 ID（如 my-acp）" : "Agent ID (e.g. my-acp)", "id");
+  const nameInput = makeInput(zh ? "显示名称" : "Display Name", "name");
+  const cmdInput = makeInput(zh ? "启动命令（如 opencode）" : "Command (e.g. opencode)", "command");
+  const argsInput = makeInput(zh ? "参数（空格分隔，如 acp）" : "Args (space-separated, e.g. acp)", "args");
+  form.append(idInput, nameInput, cmdInput, argsInput);
+
+  const actions = document.createElement("div");
+  actions.className = "settings-custom-acp__actions";
+  const probeBtn = document.createElement("button");
+  probeBtn.type = "button";
+  probeBtn.className = "settings-command-button settings-command-button--secondary";
+  probeBtn.textContent = zh ? "探测 ACP 握手" : "Probe ACP Handshake";
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.className = "settings-command-button";
+  saveBtn.textContent = zh ? "保存并注册" : "Save & Register";
+  const statusEl = document.createElement("span");
+  statusEl.className = "settings-custom-acp__status";
+  actions.append(probeBtn, saveBtn, statusEl);
+
+  const setStatus = (text: string, tone: "info" | "ok" | "error" = "info"): void => {
+    statusEl.textContent = text;
+    statusEl.dataset.tone = tone;
+  };
+
+  const renderAgents = (agents: readonly CustomAcpAgentConfig[]): void => {
+    listEl.replaceChildren();
+    if (!agents.length) {
+      const empty = document.createElement("span");
+      empty.className = "settings-custom-acp__desc";
+      empty.textContent = zh ? "暂未添加自定义 ACP 引擎，可点击上方预设快速填入。" : "No custom ACP agents yet. Pick a preset above or enter a CLI command.";
+      listEl.append(empty);
+      return;
+    }
+    for (const agent of agents) {
+      const row = document.createElement("div");
+      row.className = "settings-custom-acp__row";
+      const meta = document.createElement("div");
+      meta.className = "settings-custom-acp__row-meta";
+      const strong = document.createElement("strong");
+      strong.textContent = `${agent.name} (${agent.id})`;
+      const code = document.createElement("code");
+      code.textContent = `${agent.command} ${(agent.args || []).join(" ")}`.trim();
+      meta.append(strong, code);
+
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "settings-command-button settings-command-button--secondary";
+      removeBtn.textContent = zh ? "移除" : "Remove";
+      removeBtn.addEventListener("click", () => {
+        if (!diagnostics.removeCustomAcpAgent) return;
+        removeBtn.disabled = true;
+        void diagnostics.removeCustomAcpAgent({ id: agent.id }).then(
+          (res) => {
+            renderAgents(res.agents ?? []);
+            setStatus(zh ? `已移除 ${agent.name}` : `Removed ${agent.name}`, "ok");
+          },
+          (err) => {
+            removeBtn.disabled = false;
+            setStatus(err instanceof Error ? err.message : String(err), "error");
+          },
+        );
+      });
+      row.append(meta, removeBtn);
+      listEl.append(row);
+    }
+  };
+
+  const parseArgs = (raw: string): string[] => raw.trim().split(/\s+/).filter(Boolean);
+
+  probeBtn.addEventListener("click", () => {
+    if (!diagnostics.probeCustomAcpAgent) return;
+    const command = cmdInput.value.trim();
+    if (!command) {
+      setStatus(zh ? "请先填写启动命令" : "Enter a command first", "error");
+      return;
+    }
+    probeBtn.disabled = true;
+    setStatus(zh ? "正在执行 ACP initialize 握手…" : "Probing ACP handshake…");
+    void diagnostics.probeCustomAcpAgent({ command, args: parseArgs(argsInput.value) }).then(
+      (res) => {
+        probeBtn.disabled = false;
+        if (res.ok) {
+          const server = res.serverInfo?.name ? ` · ${res.serverInfo.name}` : "";
+          setStatus(zh ? `ACP 握手成功${server}（${res.durationMs ?? 0}ms）` : `ACP handshake OK${server} (${res.durationMs ?? 0}ms)`, "ok");
+        } else {
+          setStatus(res.error || (zh ? "ACP 握手失败" : "ACP probe failed"), "error");
+        }
+      },
+      (err) => {
+        probeBtn.disabled = false;
+        setStatus(err instanceof Error ? err.message : String(err), "error");
+      },
+    );
+  });
+
+  saveBtn.addEventListener("click", () => {
+    if (!diagnostics.saveCustomAcpAgent) return;
+    const id = idInput.value.trim();
+    const name = nameInput.value.trim();
+    const command = cmdInput.value.trim();
+    if (!id || !name || !command) {
+      setStatus(zh ? "请填写引擎 ID、名称与命令" : "ID, Name and Command are required", "error");
+      return;
+    }
+    saveBtn.disabled = true;
+    void diagnostics.saveCustomAcpAgent({ id, name, command, args: parseArgs(argsInput.value), enabled: true }).then(
+      (res) => {
+        saveBtn.disabled = false;
+        renderAgents(res.agents ?? []);
+        setStatus(zh ? `已注册 ${name}` : `Registered ${name}`, "ok");
+      },
+      (err) => {
+        saveBtn.disabled = false;
+        setStatus(err instanceof Error ? err.message : String(err), "error");
+      },
+    );
+  });
+
+  panel.append(head, desc, presetsBar, listEl, form, actions);
+
+  void diagnostics.listCustomAcpAgents?.().then(
+    (res) => {
+      presetsBar.replaceChildren();
+      for (const preset of res.presets ?? []) {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "settings-custom-acp__preset";
+        pill.textContent = `+ ${preset.name}`;
+        pill.addEventListener("click", () => {
+          idInput.value = preset.id;
+          nameInput.value = preset.name;
+          cmdInput.value = preset.command;
+          argsInput.value = (preset.args || []).join(" ");
+          setStatus(zh ? `已填入预设：${preset.name}` : `Filled preset: ${preset.name}`);
+        });
+        presetsBar.append(pill);
+      }
+      renderAgents(res.agents ?? []);
+    },
+    (err) => setStatus(err instanceof Error ? err.message : String(err), "error"),
+  );
+
+  return panel;
+}
+
 export function createConnectionsSettingsPage(
   messages: RendererSettingsMessages,
   getDiagnostics: () => RendererConnectionDiagnostics | null,
@@ -1375,6 +1589,9 @@ export function createConnectionsSettingsPage(
         list.append(hostStrip, tableHeader, rows);
         layout.append(list, inspector);
         content.append(layout);
+        if (diagnostics?.listCustomAcpAgents && selectedHost.hostId === "local") {
+          content.append(createCustomAcpPanel(document, messages, diagnostics));
+        }
         disposeHostScroller = configureHostScroller(
           document,
           hostStrip,

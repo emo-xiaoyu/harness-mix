@@ -267,7 +267,7 @@ ${scope} :where(table th, [data-markdown-table] th) {
   border-bottom: 1px solid #7EA9C9 !important;
   color: #16324E !important;
 }
-${scope} :where(.composer-surface-chrome, [data-codex-approval-surface]) {
+${scope} :where(.composer-surface-chrome, [data-composer-surface-variant], [data-codex-approval-surface]) {
   background: #ffffff !important;
   border: 1px solid #7F9DB9 !important;
   border-radius: 3px !important;
@@ -654,7 +654,7 @@ html[${RENDERER_SKIN_ATTRIBUTE}="${skin.id}"] :where(
 ) {
   background-color: color-mix(in srgb, ${accent} 10%, transparent) !important;
 }
-html[${RENDERER_SKIN_ATTRIBUTE}="${skin.id}"] :where(.composer-surface-chrome, [data-user-message-bubble], [data-codex-approval-surface]) {
+html[${RENDERER_SKIN_ATTRIBUTE}="${skin.id}"] :where(.composer-surface-chrome, [data-composer-surface-variant], [data-user-message-bubble], [data-codex-approval-surface]) {
   color: ${text} !important;
   background: color-mix(in srgb, ${surface} 92%, transparent) !important;
   border-color: color-mix(in srgb, ${accent} 24%, transparent) !important;
@@ -852,7 +852,7 @@ html[${RENDERER_SKIN_ATTRIBUTE}="${skin.id}"] [data-harnessmix-settings-shell] {
 }
 ${logoRules}${polaroidRules}${skin.extraCss ?? ""}
 @media (prefers-reduced-transparency: reduce) {
-  html[${RENDERER_SKIN_ATTRIBUTE}="${skin.id}"] :where(.app-shell-left-panel, [data-response-annotation-conversation], .composer-surface-chrome, [data-user-message-bubble], [data-codex-approval-surface]) {
+  html[${RENDERER_SKIN_ATTRIBUTE}="${skin.id}"] :where(.app-shell-left-panel, [data-response-annotation-conversation], .composer-surface-chrome, [data-composer-surface-variant], [data-user-message-bubble], [data-codex-approval-surface]) {
     background-color: ${surface} !important;
   }
 }`;

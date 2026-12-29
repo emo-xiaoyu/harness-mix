@@ -227,6 +227,13 @@ export interface RendererModelClient extends Partial<RendererSessionImportClient
   listThreadOwnership(input: ThreadOwnershipListParams): Promise<ThreadOwnershipListResult>;
   inspectThreadUsage(input: ThreadUsageInspectionParams): Promise<ThreadUsageInspection>;
   inspectThreadTeam?(input: { threadId: string; teamId?: string }): Promise<unknown>;
+  inspectThreadDelegations?(input: { threadId: string; batchId?: string }): Promise<unknown>;
+  followUpDelegation?(input: { threadId: string; runId: string; prompt: string }): Promise<unknown>;
+  controlDelegation?(input: { threadId: string; runId: string; action: 'stop' | 'retry' | 'skip' }): Promise<unknown>;
+  listCustomAcpAgents?(): Promise<unknown>;
+  probeCustomAcpAgent?(input: { command: string; args?: string[]; timeoutMs?: number }): Promise<unknown>;
+  saveCustomAcpAgent?(input: { id: string; name: string; command: string; args: string[]; description?: string; installCommand?: string; enabled?: boolean }): Promise<unknown>;
+  removeCustomAcpAgent?(input: { id: string }): Promise<unknown>;
   collaborationUserAction?(input: CollaborationUserActionInput): Promise<unknown>;
   reviewThreadWorkspace?(input: { threadId: string }): Promise<{ patch: string; digest: string; baseStale?: boolean }>;
   applyThreadWorkspace?(input: { threadId: string; digest?: string }): Promise<{ applied?: boolean; patch?: string; digest?: string; verification?: unknown }>;
@@ -507,6 +514,30 @@ export function createRendererModelClient(
     async inspectThreadTeam(input: { threadId: string; teamId?: string }): Promise<unknown> {
       const threadId = hostThreadIdSchema.parse(input.threadId);
       return manager.sendRequest(THREAD_TEAM_INSPECT_METHOD, { threadId, ...(input.teamId ? { teamId: input.teamId } : {}) });
+    },
+    async inspectThreadDelegations(input: { threadId: string; batchId?: string }): Promise<unknown> {
+      const threadId = hostThreadIdSchema.parse(input.threadId);
+      return manager.sendRequest('harnessmix/thread/delegations/inspect', { threadId, ...(input.batchId ? { batchId: input.batchId } : {}) });
+    },
+    async followUpDelegation(input: { threadId: string; runId: string; prompt: string }): Promise<unknown> {
+      const threadId = hostThreadIdSchema.parse(input.threadId);
+      return manager.sendRequest('harnessmix/thread/delegation/followup', { threadId, runId: input.runId, prompt: input.prompt });
+    },
+    async controlDelegation(input: { threadId: string; runId: string; action: 'stop' | 'retry' | 'skip' }): Promise<unknown> {
+      const threadId = hostThreadIdSchema.parse(input.threadId);
+      return manager.sendRequest('harnessmix/thread/delegation/control', { threadId, runId: input.runId, action: input.action });
+    },
+    async listCustomAcpAgents(): Promise<unknown> {
+      return manager.sendRequest('harnessmix/harness/custom-acp/list', {});
+    },
+    async probeCustomAcpAgent(input: { command: string; args?: string[]; timeoutMs?: number }): Promise<unknown> {
+      return manager.sendRequest('harnessmix/harness/custom-acp/probe', input);
+    },
+    async saveCustomAcpAgent(input: { id: string; name: string; command: string; args: string[]; description?: string; installCommand?: string; enabled?: boolean }): Promise<unknown> {
+      return manager.sendRequest('harnessmix/harness/custom-acp/save', input);
+    },
+    async removeCustomAcpAgent(input: { id: string }): Promise<unknown> {
+      return manager.sendRequest('harnessmix/harness/custom-acp/remove', input);
     },
     async collaborationUserAction(input: CollaborationUserActionInput): Promise<unknown> {
       const threadId = hostThreadIdSchema.parse(input.threadId);

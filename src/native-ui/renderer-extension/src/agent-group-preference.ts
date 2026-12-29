@@ -98,8 +98,24 @@ function defaultLocalStorage(): Storage | null {
   }
 }
 
+// The 5 external primary harnesses (paired with Codex = 6 active primary
+// harnesses) appear directly in "main"; lightweight compatibility harnesses
+// stay neatly tucked in the collapsible "more" section by default.
+const PRIMARY_EXTERNAL_AGENTS: ReadonlySet<ExternalRendererAgent> = new Set([
+  "antigravity",
+  "claude-code",
+  "deepseek-harness",
+  "pi",
+  "omp",
+]);
+
 function freshSectionMap(): Map<ExternalRendererAgent, AgentGroupSection> {
-  return new Map(EXTERNAL_AGENTS.map((agent) => [agent, "main" as AgentGroupSection]));
+  return new Map(
+    EXTERNAL_AGENTS.map((agent) => [
+      agent,
+      (PRIMARY_EXTERNAL_AGENTS.has(agent) ? "main" : "more") as AgentGroupSection,
+    ]),
+  );
 }
 
 /**

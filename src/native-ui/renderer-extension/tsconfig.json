@@ -4,6 +4,8 @@
     "composite": true,
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact",
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "rootDir": "src",
     "outDir": "dist/types",
@@ -11,5 +13,5 @@
     "emitDeclarationOnly": true
   },
   "references": [{ "path": "../shared-contracts/tsconfig.json" }],
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
 }
