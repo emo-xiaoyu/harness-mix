@@ -54,7 +54,7 @@
 
 .settings-header {
   height: 48px;
-  background: var(--settings-bg);
+  background: var(--settings-header-bg, var(--settings-bg));
 }
 
 .settings-layout {
