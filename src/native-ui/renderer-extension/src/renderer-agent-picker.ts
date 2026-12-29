@@ -117,6 +117,8 @@ export interface RendererAgentPickerControl {
   root: HTMLElement;
   trigger: HTMLButtonElement;
   iconSlot: HTMLElement;
+  pillLabel: HTMLElement;
+  chevron: HTMLElement;
   spinner: HTMLElement;
   ownershipError: HTMLElement;
   handoffBadge: HTMLElement;
@@ -250,9 +252,33 @@ function bindHoverBackground(
   });
 }
 
+const AGENT_PILL_SHORT_LABELS: Readonly<Record<RendererAgent, string>> = {
+  codex: "Codex",
+  "codex-harness": "Codex",
+  antigravity: "Antigravity",
+  "claude-code": "Claude",
+  "deepseek-harness": "DeepSeek",
+  pi: "Pi",
+  omp: "OMP",
+  opencode: "OpenCode",
+  grok: "Grok",
+  openclaw: "OpenClaw",
+  hermes: "Hermes",
+  qoder: "Qoder",
+  codebuddy: "CodeBuddy",
+  zcode: "ZCode",
+  trae: "Trae",
+  "kiro-cli": "Kiro",
+  "cursor-cli": "Cursor",
+  cline: "Cline",
+  "kimi-code": "Kimi",
+};
+
 interface TriggerChrome {
   trigger: HTMLButtonElement;
   iconSlot: HTMLElement;
+  pillLabel: HTMLElement;
+  chevron: HTMLElement;
   spinner: HTMLElement;
   ownershipError: HTMLElement;
   handoffBadge: HTMLElement;
@@ -267,33 +293,57 @@ function buildTriggerChrome(): TriggerChrome {
   trigger.style.display = "inline-flex";
   trigger.style.alignItems = "center";
   trigger.style.justifyContent = "center";
-  trigger.style.width = "30px";
-  trigger.style.height = "28px";
-  trigger.style.padding = "0";
-  trigger.style.border = "0";
-  trigger.style.borderRadius = "6px";
-  trigger.style.background = "rgba(127, 127, 127, 0.08)";
+  trigger.style.height = "26px";
+  trigger.style.padding = "0 7px 0 6px";
+  trigger.style.gap = "5px";
+  trigger.style.border = "1px solid rgba(127, 127, 127, 0.15)";
+  trigger.style.borderRadius = "8px";
+  trigger.style.background = "rgba(127, 127, 127, 0.045)";
   trigger.style.color = "inherit";
+  trigger.style.font = "500 12px/1 system-ui, sans-serif";
   trigger.style.cursor = "pointer";
-  bindHoverBackground(
-    trigger,
-    "rgba(127, 127, 127, 0.08)",
-    "rgba(127, 127, 127, 0.16)",
-    () => !trigger.disabled,
-  );
+  trigger.style.whiteSpace = "nowrap";
+  trigger.style.transition = "background-color 140ms ease, border-color 140ms ease";
+  trigger.addEventListener("pointerenter", () => {
+    if (!trigger.disabled) {
+      trigger.style.background = "rgba(127, 127, 127, 0.11)";
+      trigger.style.borderColor = "rgba(127, 127, 127, 0.26)";
+    }
+  });
+  trigger.addEventListener("pointerleave", () => {
+    trigger.style.background = "rgba(127, 127, 127, 0.045)";
+    trigger.style.borderColor = "rgba(127, 127, 127, 0.15)";
+  });
 
   const iconSlot = document.createElement("span");
   iconSlot.style.display = "inline-flex";
   iconSlot.style.alignItems = "center";
   iconSlot.style.justifyContent = "center";
-  iconSlot.style.width = "20px";
-  iconSlot.style.height = "20px";
+  iconSlot.style.width = "16px";
+  iconSlot.style.height = "16px";
+  iconSlot.style.flex = "none";
+
+  const pillLabel = document.createElement("span");
+  pillLabel.style.fontSize = "12px";
+  pillLabel.style.fontWeight = "500";
+  pillLabel.style.lineHeight = "1";
+  pillLabel.style.maxWidth = "84px";
+  pillLabel.style.overflow = "hidden";
+  pillLabel.style.textOverflow = "ellipsis";
+  pillLabel.style.whiteSpace = "nowrap";
+
+  const chevron = document.createElement("span");
+  chevron.textContent = "▾";
+  chevron.setAttribute("aria-hidden", "true");
+  chevron.style.fontSize = "10px";
+  chevron.style.opacity = "0.62";
+  chevron.style.marginLeft = "-1px";
 
   const spinner = document.createElement("span");
   spinner.setAttribute("aria-hidden", "true");
   spinner.style.display = "none";
-  spinner.style.width = "16px";
-  spinner.style.height = "16px";
+  spinner.style.width = "14px";
+  spinner.style.height = "14px";
   spinner.style.border = "2px solid currentColor";
   spinner.style.borderTopColor = "transparent";
   spinner.style.borderRadius = "50%";
@@ -306,25 +356,25 @@ function buildTriggerChrome(): TriggerChrome {
   ownershipError.textContent = "!";
   ownershipError.setAttribute("aria-hidden", "true");
   ownershipError.style.display = "none";
-  ownershipError.style.font = "bold 16px/1 system-ui, sans-serif";
+  ownershipError.style.font = "bold 15px/1 system-ui, sans-serif";
 
   const handoffBadge = document.createElement("span");
   handoffBadge.textContent = "↗";
   handoffBadge.setAttribute("aria-hidden", "true");
   handoffBadge.style.display = "none";
   handoffBadge.style.position = "absolute";
-  handoffBadge.style.right = "1px";
-  handoffBadge.style.bottom = "0";
-  handoffBadge.style.width = "11px";
-  handoffBadge.style.height = "11px";
+  handoffBadge.style.right = "-3px";
+  handoffBadge.style.top = "-3px";
+  handoffBadge.style.width = "13px";
+  handoffBadge.style.height = "13px";
   handoffBadge.style.borderRadius = "999px";
-  handoffBadge.style.background = "#4f7ff0";
+  handoffBadge.style.background = "#10a37f";
   handoffBadge.style.color = "white";
-  handoffBadge.style.font = "700 9px/11px system-ui, sans-serif";
+  handoffBadge.style.font = "700 9px/13px system-ui, sans-serif";
   handoffBadge.style.textAlign = "center";
 
-  trigger.append(iconSlot, spinner, ownershipError, handoffBadge);
-  return { trigger, iconSlot, spinner, ownershipError, handoffBadge };
+  trigger.append(iconSlot, spinner, ownershipError, pillLabel, chevron, handoffBadge);
+  return { trigger, iconSlot, pillLabel, chevron, spinner, ownershipError, handoffBadge };
 }
 
 function buildMenuShell(composerId: string): HTMLElement {
@@ -337,12 +387,13 @@ function buildMenuShell(composerId: string): HTMLElement {
   menu.style.position = "fixed";
   menu.style.inset = "auto";
   menu.style.width = `${AGENT_MENU_WIDTH}px`;
-  menu.style.padding = "4px";
-  menu.style.border = "0";
-  menu.style.borderRadius = "6px";
+  menu.style.padding = "6px";
+  menu.style.border = "1px solid rgba(127, 127, 127, 0.22)";
+  menu.style.borderRadius = "12px";
   menu.style.background = "Canvas";
   menu.style.color = "CanvasText";
-  menu.style.boxShadow = "0 8px 24px rgba(0, 0, 0, 0.28)";
+  menu.style.boxShadow = "0 16px 40px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.08)";
+  menu.style.backdropFilter = "blur(18px)";
   menu.style.boxSizing = "border-box";
   menu.style.maxHeight = "min(420px, calc(100vh - 16px))";
   menu.style.overflowX = "hidden";
@@ -390,21 +441,24 @@ function buildAgentOptionRow(agent: RendererAgent, hooks: AgentRowHooks): Picker
   button.style.minWidth = "0";
   button.style.width = "100%";
   button.style.flex = "1 1 auto";
-  button.style.height = "36px";
+  button.style.height = "34px";
   button.style.padding = "0 34px 0 8px";
   button.style.border = "0";
-  button.style.borderRadius = "4px";
+  button.style.borderRadius = "8px";
+  button.style.outline = "none";
   button.style.background = "transparent";
   button.style.color = "inherit";
   button.style.font = "500 13px/1 system-ui, sans-serif";
   button.style.letterSpacing = "0";
   button.style.textAlign = "left";
   button.style.cursor = "pointer";
+  button.style.transition = "background 120ms ease";
   const updateHighlight = (active: boolean): void => {
     const selected = button.getAttribute("aria-checked") === "true";
-    button.style.background =
-      selected || (active && !button.disabled)
-        ? `rgba(127, 127, 127, ${selected ? "0.16" : "0.1"})`
+    button.style.background = selected
+      ? "rgba(16, 163, 127, 0.14)"
+      : active && !button.disabled
+        ? "rgba(127, 127, 127, 0.12)"
         : "transparent";
   };
   button.addEventListener("pointerenter", () => updateHighlight(true));
@@ -623,12 +677,11 @@ export function mountRendererAgentPicker(
   root.style.alignItems = "center";
   root.style.alignSelf = "center";
   root.style.verticalAlign = "middle";
-  root.style.width = "30px";
   root.style.height = "28px";
   root.style.marginInline = "4px";
   root.style.color = "inherit";
 
-  const { trigger, iconSlot, spinner, ownershipError, handoffBadge } = buildTriggerChrome();
+  const { trigger, iconSlot, pillLabel, chevron, spinner, ownershipError, handoffBadge } = buildTriggerChrome();
   const menu = buildMenuShell(composerId);
   trigger.setAttribute("aria-controls", menu.id);
 
@@ -785,6 +838,8 @@ export function mountRendererAgentPicker(
     root,
     trigger,
     iconSlot,
+    pillLabel,
+    chevron,
     spinner,
     ownershipError,
     handoffBadge,
@@ -822,10 +877,11 @@ function paintAgentOption(
   option.button.disabled = view.optionDisabled[agent] ?? true;
   option.button.setAttribute("aria-checked", String(selected));
   option.button.setAttribute("aria-pressed", String(selected));
-  option.button.style.background = selected ? "rgba(127, 127, 127, 0.16)" : "transparent";
+  option.button.style.background = selected ? "rgba(16, 163, 127, 0.14)" : "transparent";
   option.button.style.cursor = option.button.disabled ? "not-allowed" : "pointer";
   option.button.style.opacity = option.button.disabled && !selected ? "0.5" : "1";
   option.check.style.visibility = selected ? "visible" : "hidden";
+  option.check.style.color = selected ? "#10a37f" : "inherit";
   const action = option.action;
   if (!action) return;
   const showInstall = view.downloadVisible[agent as ExternalRendererAgent] === true;
@@ -879,9 +935,11 @@ export function renderRendererAgentPicker(
     codexAccounts.length,
   );
   if (control.iconSlot.dataset.agent !== state.agent) {
-    control.iconSlot.replaceChildren(createRendererAgentIcon(state.agent));
+    control.iconSlot.replaceChildren(createRendererAgentIcon(state.agent, 16));
     control.iconSlot.dataset.agent = state.agent;
   }
+  control.pillLabel.textContent = AGENT_PILL_SHORT_LABELS[state.agent] ?? view.label;
+  control.chevron.style.display = view.triggerDisabled || ownershipError ? "none" : "inline";
   const copy = pickerCopy();
   const handoffMode = state.phase === "locked" && state.agent !== "codex";
   control.trigger.disabled = view.triggerDisabled || ownershipError;

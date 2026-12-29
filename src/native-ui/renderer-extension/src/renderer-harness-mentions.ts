@@ -78,6 +78,7 @@ const entryLiteral = (entry: MentionEntry): string => {
 const AGENT_DESCRIPTIONS: Record<string, string> = {
   codex: '官方 Codex CLI 原生协同',
   'codex-cli': '官方 Codex CLI 原生协同',
+  'codex-harness': '官方 Codex CLI 原生协同',
   pi: '轻量快速原生编码 Harness',
   omp: 'Oh My Pi 增强版交互 Harness',
   dsh: 'DeepSeek Harness 原生深度推理与工具调用',
@@ -180,7 +181,7 @@ export function installHarnessMentions(
   menu.dataset.harnessMixMentions = 'true';
   menu.setAttribute('role', 'dialog');
   menu.setAttribute('aria-label', '协作 Harness');
-  menu.style.cssText = 'position:fixed;z-index:2147483647;display:flex;flex-direction:column;box-sizing:border-box;max-height:320px;overflow:hidden;max-width:calc(100vw - 16px);padding:4px;border:1px solid var(--border-token-border,#8882);border-radius:16px;background:var(--color-background-surface,Canvas);color:var(--color-text-primary,CanvasText);box-shadow:0 4px 16px #0001;font:13px/20px system-ui';
+  menu.style.cssText = 'position:fixed;z-index:2147483647;display:flex;flex-direction:column;box-sizing:border-box;max-height:320px;overflow:hidden;max-width:calc(100vw - 16px);padding:6px;border:1px solid rgba(127,127,127,.22);border-radius:13px;background:var(--color-background-surface,Canvas);color:var(--color-text-primary,CanvasText);box-shadow:0 16px 40px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.08);backdrop-filter:blur(18px);font:13px/20px system-ui';
   menu.hidden = true;
   document.body.append(menu);
 

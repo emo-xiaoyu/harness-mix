@@ -1,1 +1,11 @@
-<svg fill="currentColor" fill-rule="evenodd" height="1em" style="flex:none;line-height:1" viewBox="0 0 24 24" width="1em" xmlns="http://www.w3.org/2000/svg"><title>Oh My Pi</title><path clip-rule="evenodd" d="M4 3h16v3.2h-2.4V21h-3.4V6.2h-4.4V21H6.4V6.2H4V3z"></path><path d="M18.5 15.5H22V21h-3.5v-5.5z"></path></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="omp-brand-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f84fcc" />
+      <stop offset=".5" stop-color="#9362f4" />
+      <stop offset="1" stop-color="#00dbe4" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="12" fill="#0f0a14" />
+  <path fill="url(#omp-brand-grad)" d="M10 14h45v9h-9v33h-9V23h-9v22h-9V23h-9z" />
+</svg>

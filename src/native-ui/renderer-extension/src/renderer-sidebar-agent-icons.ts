@@ -14,6 +14,7 @@ export const SIDEBAR_THREAD_ROW_ATTRIBUTE = "data-app-action-sidebar-thread-row"
 export const SIDEBAR_THREAD_ROW_SELECTOR = `[${SIDEBAR_THREAD_ROW_ATTRIBUTE}]`;
 export const SIDEBAR_THREAD_ID_ATTRIBUTE = "data-app-action-sidebar-thread-id";
 export const SIDEBAR_THREAD_HOST_ID_ATTRIBUTE = "data-app-action-sidebar-thread-host-id";
+export const SIDEBAR_ARCHIVE_THREAD_ID_ATTRIBUTE = "data-sidebar-archive-thread-id";
 export const SIDEBAR_AGENT_ICON_ATTRIBUTE = "data-harnessmix-sidebar-agent-icon";
 
 export interface RendererSidebarContractInspection {
@@ -82,6 +83,21 @@ function conversationIdsFromFibers(element: HTMLElement, identity: SidebarRowIde
   return matches;
 }
 
+function threadIdFromDomAttributes(
+  element: HTMLElement,
+  identity: SidebarRowIdentity,
+): string | null {
+  const archiveId = element.getAttribute(SIDEBAR_ARCHIVE_THREAD_ID_ATTRIBUTE)?.trim();
+  if (!archiveId || archiveId.startsWith("client-new-thread:")) return null;
+  const hostPrefix = `${identity.hostId}:`;
+  const strippedTaskKey = identity.taskKey.startsWith(hostPrefix)
+    ? identity.taskKey.slice(hostPrefix.length)
+    : identity.taskKey;
+  if (strippedTaskKey !== archiveId) return null;
+  const parsed = hostThreadIdSchema.safeParse(archiveId);
+  return parsed.success ? parsed.data : null;
+}
+
 export function threadIdFromSidebarRowElement(element: HTMLElement): string | null {
   const identity = readSidebarRowIdentity(element);
   if (!identity) return null;
@@ -89,8 +105,13 @@ export function threadIdFromSidebarRowElement(element: HTMLElement): string | nu
   // (transitions, nested roots). Every root gets a vote; resolution only
   // fails when the votes genuinely disagree.
   const candidates = conversationIdsFromFibers(element, identity);
-  if (candidates.size !== 1) return null;
-  return candidates.values().next().value ?? null;
+  if (candidates.size === 1) return candidates.values().next().value ?? null;
+  if (candidates.size > 1) return null;
+  // Desktop 26.1218+: sidebar rows no longer expose `props.conversationId` +
+  // `props.dataAttributes` on React fibers, but stamp the exact thread id on
+  // `data-sidebar-archive-thread-id` matching `<hostId>:<id>` in
+  // `data-app-action-sidebar-thread-id`.
+  return threadIdFromDomAttributes(element, identity);
 }
 
 export function inspectRendererSidebarContract(

@@ -310,6 +310,23 @@ export function nativeTrailingClusterPlacement(
         : (wrapper.firstElementChild as HTMLElement | null);
     if (before) return { parent: wrapper, before };
   }
+  // Double-contents variant (Desktop 26.1218+): cell itself is the flex row,
+  // while both mid and wrapper are display:contents layers containing the model
+  // control and FooterActions. Anchor right before FooterActions inside wrapper
+  // so our host stays flush with the right cluster instead of floating mid-bar.
+  if (
+    isFlexRow(cell) &&
+    mid &&
+    wrapper &&
+    chain.length >= 4 &&
+    getComputedStyle(mid).display === "contents" &&
+    getComputedStyle(wrapper).display === "contents"
+  ) {
+    const cluster = chain[chain.length - 4];
+    if (cluster && cluster.parentElement === wrapper) {
+      return { parent: wrapper, before: cluster };
+    }
+  }
   if (mid && mid.parentElement === cell) {
     return { parent: cell, before: mid };
   }

@@ -63,6 +63,7 @@ interface ThinkingOptionControl {
 export interface RendererModelPickerControl {
   root: HTMLElement;
   trigger: HTMLButtonElement;
+  iconSlot: HTMLElement;
   label: HTMLElement;
   thinkingLabel: HTMLElement;
   menu: HTMLElement;
@@ -264,11 +265,19 @@ export function mountRendererModelPicker(
   trigger.setAttribute("aria-haspopup", "menu");
   trigger.setAttribute("aria-expanded", "false");
   trigger.setAttribute("data-state", "closed");
-  trigger.style.height = "28px";
-  trigger.style.padding = "0 8px";
-  trigger.style.gap = "4px";
-  trigger.style.font = "400 13px/18px system-ui, sans-serif";
+  trigger.style.height = "26px";
+  trigger.style.padding = "0 8px 0 6px";
+  trigger.style.gap = "5px";
+  trigger.style.font = "500 12px/18px system-ui, sans-serif";
   trigger.style.letterSpacing = "0";
+
+  const iconSlot = document.createElement("span");
+  iconSlot.style.display = "inline-flex";
+  iconSlot.style.alignItems = "center";
+  iconSlot.style.justifyContent = "center";
+  iconSlot.style.width = "14px";
+  iconSlot.style.height = "14px";
+  iconSlot.style.flex = "none";
 
   const label = document.createElement("span");
   label.style.color = "inherit";
@@ -286,7 +295,7 @@ export function mountRendererModelPicker(
   thinkingLabel.style.whiteSpace = "nowrap";
   thinkingLabel.hidden = true;
 
-  trigger.append(label, thinkingLabel);
+  trigger.append(iconSlot, label, thinkingLabel);
 
   // One popover, master-detail: models with search on the left, thinking
   // levels for the current model on the right. (An earlier design stacked two
@@ -303,8 +312,10 @@ export function mountRendererModelPicker(
   menu.style.position = "fixed";
   menu.style.inset = "auto";
   menu.style.margin = "0";
-  menu.style.padding = "4px";
-  menu.style.border = "0";
+  menu.style.padding = "6px";
+  menu.style.border = "1px solid rgba(127, 127, 127, 0.22)";
+  menu.style.borderRadius = "12px";
+  menu.style.boxShadow = "0 16px 40px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.08)";
   trigger.setAttribute("aria-controls", menu.id);
 
   const options = new Map<string, ModelOptionControl>();
@@ -450,6 +461,7 @@ export function mountRendererModelPicker(
   const control: RendererModelPickerControl = {
     root,
     trigger,
+    iconSlot,
     label,
     thinkingLabel,
     menu,
@@ -527,7 +539,9 @@ function rebuildOptions(control: RendererModelPickerControl, view: RendererModel
     text.className = "min-w-0 flex-1 truncate";
     text.title = model.label;
     const check = createCheck();
-    button.append(projectModelIcon(model.label, button.ownerDocument), text, check);
+    const modelIcon = projectModelIcon(model.label, button.ownerDocument, 16);
+    if (modelIcon) button.append(modelIcon, text, check);
+    else button.append(text, check);
     control.options.set(model.ref.id, {
       button,
       check,
@@ -619,6 +633,19 @@ export function renderRendererModelPicker(
 
   syncRendererLabelText(control.label, presentation.modelLabel);
   control.label.title = presentation.modelLabel;
+  if (control.iconSlot.dataset.modelLabel !== presentation.modelLabel) {
+    control.iconSlot.dataset.modelLabel = presentation.modelLabel;
+    const icon = view.status === "ready" || view.status === "selecting"
+      ? projectModelIcon(presentation.modelLabel, control.iconSlot.ownerDocument, 14)
+      : null;
+    if (icon) {
+      control.iconSlot.replaceChildren(icon);
+      control.iconSlot.style.display = "inline-flex";
+    } else {
+      control.iconSlot.replaceChildren();
+      control.iconSlot.style.display = "none";
+    }
+  }
   const secondaryLabel = presentation.thinkingLabel ?? presentation.resolvedModelLabel;
   syncRendererLabelText(control.thinkingLabel, secondaryLabel ?? "");
   control.thinkingLabel.hidden = secondaryLabel === undefined;

@@ -22,25 +22,29 @@ export function ensureRendererTriggerChipStyle(ownerDocument: Document): void {
       align-items: center;
       justify-content: center;
       box-sizing: border-box;
-      border: 0;
-      border-radius: 9999px;
-      background: transparent;
+      border: 1px solid rgba(127, 127, 127, 0.16);
+      border-radius: 9px;
+      background: rgba(127, 127, 127, 0.055);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
       color: inherit;
       white-space: nowrap;
       cursor: pointer;
+      transition: background-color 130ms ease, border-color 130ms ease;
       /* Lets the chip ellipsize inside the shrinkable trailing host instead of
          pushing the native voice/stop cluster out of the composer card. */
       min-width: 0;
       flex-shrink: 1;
     }
     .${TRIGGER_CHIP_CLASS}:hover:not(:disabled) {
-      background: rgba(127, 127, 127, 0.08);
+      background: rgba(16, 163, 127, 0.1);
+      border-color: rgba(16, 163, 127, 0.32);
     }
     .${TRIGGER_CHIP_CLASS}:active:not(:disabled) {
-      background: rgba(127, 127, 127, 0.16);
+      background: rgba(16, 163, 127, 0.16);
     }
     .${TRIGGER_CHIP_CLASS}[data-state="open"] {
-      background: rgba(127, 127, 127, 0.08);
+      background: rgba(16, 163, 127, 0.14);
+      border-color: rgba(16, 163, 127, 0.42);
     }
     .${TRIGGER_CHIP_CLASS}:disabled {
       cursor: not-allowed;

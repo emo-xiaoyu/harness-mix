@@ -38,9 +38,9 @@ export function projectIcon(kind: "harnesses" | "models", id: string, size: numb
   return image;
 }
 
-export function projectModelIcon(label: string, doc: Document): HTMLImageElement {
+export function projectModelIcon(label: string, doc: Document, size = 18): HTMLImageElement | null {
   const family = ((globalThis as any).__HARNESS_MIX_MODEL_FAMILIES__ ?? []).find((f: any) =>
     new RegExp(f.pattern, "i").test(label),
   );
-  return projectIcon("models", family?.id ?? "astra", 18, doc)!;
+  return projectIcon("models", family?.id ?? "astra", size, doc);
 }

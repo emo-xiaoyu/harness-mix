@@ -10,11 +10,15 @@ const MODEL_FAMILIES = [
   { id: 'qwen', regex: /qwen|qwq/i, file: 'model-qwen-color.svg', label: 'Qwen' },
   { id: 'hunyuan', regex: /hunyuan|混元/i, file: 'model-hunyuan.svg', label: 'Hunyuan' },
   { id: 'minimax', regex: /minimax|abab/i, file: 'model-minimax.svg', label: 'MiniMax' },
-  { id: 'claude', regex: /claude|anthropic/i, file: 'model-claude.svg', label: 'Claude' },
+  { id: 'claude', regex: /claude|anthropic|sonnet|opus|haiku/i, file: 'model-claude.svg', label: 'Claude' },
   { id: 'kimi', regex: /kimi|moonshot/i, file: 'model-kimi.svg', label: 'Kimi' },
   { id: 'zai', regex: /glm|zhipu|智谱|z[.-]?ai\b/i, file: 'model-zai.svg', label: 'GLM / Zai' },
-  { id: 'openai', regex: /gpt|openai|o[134](?:-|\b)/i, file: 'model-openai.svg', label: 'OpenAI' },
-  { id: 'grok', regex: /grok|x[.-]?ai\b/i, file: 'grok-color.svg', label: 'Grok' },
+  { id: 'doubao', regex: /doubao|volcengine|seed|豆包/i, file: 'model-doubao-color.svg', label: 'Doubao' },
+  { id: 'mistral', regex: /mistral|codestral|devstral|mixtral/i, file: 'model-mistral-color.svg', label: 'Mistral' },
+  { id: 'meta', regex: /llama|meta-/i, file: 'model-meta-color.svg', label: 'Meta Llama' },
+  { id: 'cohere', regex: /cohere|command-r/i, file: 'model-cohere-color.svg', label: 'Cohere' },
+  { id: 'openai', regex: /gpt|openai|\bo[134](?:-|\b)/i, file: 'model-openai.svg', label: 'OpenAI' },
+  { id: 'grok', regex: /grok|x[.-]?ai\b/i, file: 'model-grok.svg', label: 'Grok' },
   { id: 'astra', regex: /.*/, file: 'model-astra.svg', label: 'Astra' },
 ];
 

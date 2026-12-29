@@ -182,6 +182,47 @@ describe("Renderer sidebar Agent ownership", () => {
     ).toBeNull();
   });
 
+  it("resolves Desktop 26.1218+ sidebar rows from corroborated DOM thread attributes when fibers carry no conversationId", () => {
+    const domRow = (attrs: Record<string, string>) =>
+      ({
+        getAttribute(name: string) {
+          return attrs[name] ?? null;
+        },
+      }) as HTMLElement;
+    expect(
+      threadIdFromSidebarRowElement(
+        domRow({
+          "data-app-action-sidebar-thread-row": "",
+          "data-app-action-sidebar-thread-host-id": "local",
+          "data-app-action-sidebar-thread-id": "local:01a2aaf7-e764-7ff2-a4df-71094eb96976",
+          "data-sidebar-archive-thread-id": "01a2aaf7-e764-7ff2-a4df-71094eb96976",
+        }),
+      ),
+    ).toBe("01a2aaf7-e764-7ff2-a4df-71094eb96976");
+    // Mismatched archive vs task key stays fail-closed
+    expect(
+      threadIdFromSidebarRowElement(
+        domRow({
+          "data-app-action-sidebar-thread-row": "",
+          "data-app-action-sidebar-thread-host-id": "local",
+          "data-app-action-sidebar-thread-id": "local:thread-a",
+          "data-sidebar-archive-thread-id": "thread-b",
+        }),
+      ),
+    ).toBeNull();
+    // Draft rows never resolve as committed thread IDs
+    expect(
+      threadIdFromSidebarRowElement(
+        domRow({
+          "data-app-action-sidebar-thread-row": "",
+          "data-app-action-sidebar-thread-host-id": "local",
+          "data-app-action-sidebar-thread-id": "local:client-new-thread:draft-1",
+          "data-sidebar-archive-thread-id": "client-new-thread:draft-1",
+        }),
+      ),
+    ).toBeNull();
+  });
+
   it("uses a mounted draft Agent before querying ownership", async () => {
     const row = new FakeRow(null, "client-new-thread:opaque");
     const dom = new FakeDom([row]);

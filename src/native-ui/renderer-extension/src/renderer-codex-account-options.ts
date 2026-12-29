@@ -68,9 +68,10 @@ function accountInitial(account: CodexAccountSummary): string {
 function trackSelectionHighlight(button: HTMLButtonElement): void {
   const paint = (hovered: boolean): void => {
     const selected = button.getAttribute("aria-checked") === "true";
-    button.style.background =
-      selected || (hovered && !button.disabled)
-        ? `rgba(127, 127, 127, ${selected ? "0.16" : "0.1"})`
+    button.style.background = selected
+      ? "rgba(16, 163, 127, 0.14)"
+      : hovered && !button.disabled
+        ? "rgba(127, 127, 127, 0.1)"
         : "transparent";
   };
   button.addEventListener("pointerenter", () => paint(true));
@@ -100,7 +101,8 @@ function buildAccountRow(
   button.style.color = "inherit";
   button.style.background = "transparent";
   button.style.border = "0";
-  button.style.borderRadius = "5px";
+  button.style.borderRadius = "8px";
+  button.style.outline = "none";
   button.style.textAlign = "left";
   button.style.cursor = "pointer";
   trackSelectionHighlight(button);

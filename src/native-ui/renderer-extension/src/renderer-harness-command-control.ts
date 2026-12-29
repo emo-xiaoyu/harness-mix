@@ -128,15 +128,16 @@ function applyTriggerChrome(button: HTMLButtonElement): void {
   button.style.alignItems = "center";
   button.style.justifyContent = "center";
   button.style.gap = "0";
-  button.style.width = "28px";
-  button.style.height = "28px";
+  button.style.width = "26px";
+  button.style.height = "26px";
   button.style.padding = "0";
-  button.style.border = "0";
+  button.style.border = "1px solid transparent";
   button.style.borderRadius = "8px";
   button.style.background = "transparent";
   button.style.color = "inherit";
   button.style.cursor = "pointer";
   button.style.whiteSpace = "nowrap";
+  button.style.transition = "background-color 130ms ease, border-color 130ms ease";
 }
 
 export function mountRendererHarnessCommandControl(
@@ -177,12 +178,13 @@ export function mountRendererHarnessCommandControl(
   menu.style.maxWidth = `calc(100vw - ${VIEWPORT_MARGIN * 2}px)`;
   menu.style.maxHeight = "min(360px, calc(100vh - 16px))";
   menu.style.overflowY = "auto";
-  menu.style.padding = "4px";
-  menu.style.border = "1px solid rgba(127, 127, 127, 0.24)";
-  menu.style.borderRadius = "10px";
+  menu.style.padding = "6px";
+  menu.style.border = "1px solid rgba(127, 127, 127, 0.22)";
+  menu.style.borderRadius = "12px";
   menu.style.background = "Canvas";
   menu.style.color = "CanvasText";
-  menu.style.boxShadow = "0 12px 32px rgba(0, 0, 0, 0.22)";
+  menu.style.boxShadow = "0 16px 40px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08)";
+  menu.style.backdropFilter = "blur(18px)";
   ownerDocument.body.append(menu);
 
   if (insertBefore?.parentElement === parent) parent.insertBefore(root, insertBefore);
@@ -336,13 +338,20 @@ export function mountRendererHarnessCommandControl(
       close();
     }
   };
+  const onDocumentKeyDown = (event: KeyboardEvent): void => {
+    if (!menu.hidden && event.key === "Escape") {
+      event.preventDefault();
+      close();
+    }
+  };
   const onViewportChange = (): void => {
     if (!menu.hidden) positionMenu();
   };
 
   trigger.addEventListener("click", () => {
     cancelClose();
-    open(true);
+    if (!menu.hidden) close();
+    else open(true);
   });
   trigger.addEventListener("pointerenter", () => {
     triggerHovered = true;
@@ -360,6 +369,7 @@ export function mountRendererHarnessCommandControl(
   menu.addEventListener("pointerleave", scheduleClose);
   menu.addEventListener("keydown", onMenuKeyDown);
   ownerDocument.addEventListener("pointerdown", onDocumentPointerDown, true);
+  ownerDocument.addEventListener("keydown", onDocumentKeyDown, true);
   ownerDocument.defaultView?.addEventListener("resize", onViewportChange);
   ownerDocument.defaultView?.addEventListener("scroll", onViewportChange, true);
 
@@ -403,6 +413,7 @@ export function mountRendererHarnessCommandControl(
       cancelClose();
       close();
       ownerDocument.removeEventListener("pointerdown", onDocumentPointerDown, true);
+      ownerDocument.removeEventListener("keydown", onDocumentKeyDown, true);
       ownerDocument.defaultView?.removeEventListener("resize", onViewportChange);
       ownerDocument.defaultView?.removeEventListener("scroll", onViewportChange, true);
       trigger.removeEventListener("keydown", onTriggerKeyDown);

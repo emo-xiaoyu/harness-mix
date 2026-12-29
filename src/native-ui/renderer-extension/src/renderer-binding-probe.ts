@@ -87,6 +87,8 @@ import {
 import { installHarnessMentions } from "./renderer-harness-mentions.js";
 import { installCollabCards } from "./renderer-collab-cards.js";
 import { installTeamCards } from "./renderer-team-cards.js";
+import { installDelegationSurface } from "./ui/delegation/install-delegation-surface.js";
+import codexRefinedWindowCss from "./ui/codex-refined-window.css";
 import {
   rendererHarnessCommandExecutesDirectly,
   routeRendererHarnessCommandSelection,
@@ -902,6 +904,33 @@ export function installRendererBindingProbe(
     getClient: (hostId) => modelClientForHost(hostId),
     getLocalAgent: sidebarAgentForThread,
   });
+  let cachedMentionSessions: { query: string; fetchedAt: number; candidates: Array<{ nativeSessionId: string; title: string | null; cwd: string; running: boolean | null }> } | null = null;
+  const fetchMentionSessionsFast = (
+    client: ReturnType<typeof modelClientForHost>,
+    query: string,
+  ): Promise<{ candidates: Array<{ nativeSessionId: string; title: string | null; cwd: string; running: boolean | null }>; total: number }> => {
+    const now = Date.now();
+    if (cachedMentionSessions && cachedMentionSessions.query === query && now - cachedMentionSessions.fetchedAt < 15_000) {
+      return Promise.resolve({ candidates: cachedMentionSessions.candidates, total: cachedMentionSessions.candidates.length });
+    }
+    if (!client?.listHarnessSessions) return Promise.resolve({ candidates: [], total: 0 });
+    const req = client.listHarnessSessions({ harnessId: harnessIdSchema.parse('all-harnesses'), query, offset: 0, limit: 12 })
+      .then(res => {
+        cachedMentionSessions = { query, fetchedAt: Date.now(), candidates: res.candidates };
+        return res;
+      });
+    // Never block the # mention popup for seconds on disk session scans: race
+    // against a 250ms budget and fall back to the most recent cached sessions.
+    return Promise.race([
+      req,
+      new Promise<{ candidates: Array<{ nativeSessionId: string; title: string | null; cwd: string; running: boolean | null }>; total: number }>(resolve => {
+        setTimeout(() => {
+          const fallback = cachedMentionSessions?.candidates ?? [];
+          resolve({ candidates: fallback, total: fallback.length });
+        }, 250);
+      }),
+    ]);
+  };
   const mentionsBridge = installHarnessMentions(async (editor, query) => {
     const composer = editor.closest('[data-codex-composer-root]');
     if (!composer) return { agents: [], sessions: [] };
@@ -913,7 +942,7 @@ export function installRendererBindingProbe(
     const templateThreadId = threadIdFromComposerModelTarget(composerEntries.get(composer)?.modelTarget ?? null);
     const [agentResult, sessionResult, prefsResult, templateResult] = await Promise.allSettled([
       client?.listCollaborationAgents?.() ?? Promise.resolve([]),
-      client?.listHarnessSessions?.({ harnessId: harnessIdSchema.parse('all-harnesses'), query, offset: 0, limit: 12 }) ?? Promise.resolve({ candidates: [], total: 0 }),
+      fetchMentionSessionsFast(client, query),
       client?.getCollaborationPreferences?.() ?? Promise.resolve({ collaboration: true, agentTeam: true }),
       client?.listTeamTemplates?.(templateThreadId ? { threadId: templateThreadId } : {}) ?? Promise.resolve({ templates: [] }),
     ]);
@@ -971,8 +1000,10 @@ export function installRendererBindingProbe(
     const mounted = [...composerEntries.values()].find(candidate => {
       if (!candidate.composer.isConnected || !candidate.control.root.isConnected) return false;
       if (!threadIdFromComposerModelTarget(candidate.modelTarget)) return false;
-      const style = window.getComputedStyle(candidate.composer);
-      return style.display !== 'none' && style.visibility !== 'hidden' && candidate.composer.getClientRects().length > 0;
+      const style = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(candidate.composer) : null;
+      const visible = !style || (style.display !== 'none' && style.visibility !== 'hidden');
+      const hasRects = typeof candidate.composer.getClientRects === 'function' ? candidate.composer.getClientRects().length > 0 : true;
+      return visible && hasRects;
     });
     const threadId = mounted ? threadIdFromComposerModelTarget(mounted.modelTarget) : null;
     const scroll = mounted?.composer.closest('.thread-scroll-container');
@@ -990,6 +1021,37 @@ export function installRendererBindingProbe(
     },
     openThread: (threadId) => openRendererThread(hostThreadIdSchema.parse(threadId), { hostId: 'local' }),
     activeThread: activeThreadInfo,
+  });
+  const CODEX_REFINED_WINDOW_STYLE_ATTR = "data-harnessmix-codex-refined-window";
+  let codexRefinedWindowStyle: HTMLStyleElement | null = null;
+  if (typeof document !== "undefined" && document.head && typeof document.createElement === "function") {
+    const existing = document.querySelector?.(`style[${CODEX_REFINED_WINDOW_STYLE_ATTR}]`) as HTMLStyleElement | null;
+    if (existing) {
+      existing.textContent = codexRefinedWindowCss;
+      codexRefinedWindowStyle = existing;
+    } else {
+      const styleEl = document.createElement("style");
+      styleEl.setAttribute(CODEX_REFINED_WINDOW_STYLE_ATTR, "true");
+      styleEl.textContent = codexRefinedWindowCss;
+      document.head.append(styleEl);
+      codexRefinedWindowStyle = styleEl;
+    }
+  }
+  const delegationSurface = installDelegationSurface({
+    activeThread: activeThreadInfo,
+    inspectDelegations: async (threadId) => {
+      const client = modelClientForHost('local');
+      return (await client?.inspectThreadDelegations?.({ threadId })) as import('./ui/delegation/types.js').DelegationInspectionResult | null ?? null;
+    },
+    followUpDelegation: async (input) => {
+      const client = modelClientForHost('local');
+      return client?.followUpDelegation?.(input);
+    },
+    controlDelegation: async (input) => {
+      const client = modelClientForHost('local');
+      return client?.controlDelegation?.(input);
+    },
+    openThread: (threadId) => openRendererThread(hostThreadIdSchema.parse(threadId), { hostId: 'local' }),
   });
   let connectionDiagnostics: RendererConnectionDiagnostics | null = null;
   const settingsLifecycle = installRendererSettingsLifecycle(window, {
@@ -3015,6 +3077,26 @@ export function installRendererBindingProbe(
       void pollHostAvailability(hostId, true, false, true).catch(() => undefined);
       return result;
     },
+    async listCustomAcpAgents() {
+      const client = modelClientForHost("local");
+      if (!client?.listCustomAcpAgents) throw new Error("Custom ACP registry is unavailable");
+      return (await client.listCustomAcpAgents()) as import("./settings/connections-page.js").CustomAcpListResult;
+    },
+    async probeCustomAcpAgent(input: { command: string; args?: string[]; timeoutMs?: number }) {
+      const client = modelClientForHost("local");
+      if (!client?.probeCustomAcpAgent) throw new Error("Custom ACP probe is unavailable");
+      return (await client.probeCustomAcpAgent(input)) as import("./settings/connections-page.js").CustomAcpProbeResult;
+    },
+    async saveCustomAcpAgent(input: { id: string; name: string; command: string; args: string[]; description?: string; installCommand?: string; enabled?: boolean }) {
+      const client = modelClientForHost("local");
+      if (!client?.saveCustomAcpAgent) throw new Error("Custom ACP save is unavailable");
+      return (await client.saveCustomAcpAgent(input)) as { agents: readonly import("./settings/connections-page.js").CustomAcpAgentConfig[]; saved: import("./settings/connections-page.js").CustomAcpAgentConfig };
+    },
+    async removeCustomAcpAgent(input: { id: string }) {
+      const client = modelClientForHost("local");
+      if (!client?.removeCustomAcpAgent) throw new Error("Custom ACP remove is unavailable");
+      return (await client.removeCustomAcpAgent(input)) as { agents: readonly import("./settings/connections-page.js").CustomAcpAgentConfig[] };
+    },
     subscribe(listener: () => void): () => void {
       connectionListeners.add(listener);
       return () => connectionListeners.delete(listener);
@@ -3709,6 +3791,9 @@ export function installRendererBindingProbe(
       mentionsBridge.dispose();
       collaborationCards.dispose();
       teamCards.dispose();
+      delegationSurface.dispose();
+      codexRefinedWindowStyle?.remove();
+      codexRefinedWindowStyle = null;
       settingsLifecycle.dispose();
       document.removeEventListener("beforeinput", handleBeforeInput, true);
       document.removeEventListener("submit", handleSubmit, true);
