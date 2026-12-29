@@ -79,7 +79,12 @@ class HandoffAccess {
   }
   async close() {
     this.closing = true; this.keys.clear();
-    if (this.server) await new Promise(resolve => this.server.close(resolve));
+    if (this.server) {
+      await new Promise(resolve => {
+        this.server.close(resolve);
+        this.server.closeAllConnections?.();
+      });
+    }
   }
 }
 

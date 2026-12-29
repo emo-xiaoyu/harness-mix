@@ -10,11 +10,17 @@ class SessionHistory {
   constructor(runtime, providers = { listNative, readNative }) { this.runtime = runtime; this.providers = providers; this.imports = new Map(); }
   sources() { return { harnesses: [{ harnessId: 'all-harnesses', name: '全部历史' }, ...[...this.runtime.adapters.values()].map(a => ({ harnessId: external(a.manifest.id), name: a.manifest.name + (['pi', 'claude', 'codex', 'codebuddy'].includes(a.manifest.id) ? '' : '（Host 历史）') }))] }; }
   async rows(id) {
-    if (id === 'all-harnesses') return (await Promise.all([...this.runtime.adapters.keys()].map(key => this.rows(key)))).flat().map(row => ({ ...row, nativeSessionId: Buffer.from(JSON.stringify([row.harnessId, row.nativeSessionId])).toString('base64url'), title: `[${row.harnessId}] ${row.title || '未命名会话'}` }));
+    if (id === 'all-harnesses') {
+      const settled = await Promise.allSettled([...this.runtime.adapters.keys()].map(key => this.rows(key)));
+      return settled
+        .filter(item => item.status === 'fulfilled')
+        .flatMap(item => item.value)
+        .map(row => ({ ...row, nativeSessionId: Buffer.from(JSON.stringify([row.harnessId, row.nativeSessionId])).toString('base64url'), title: `[${row.harnessId}] ${row.title || '未命名会话'}` }));
+    }
     id = local(id);
     if (!this.runtime.adapters.has(id)) throw new Error('Unknown history source');
     const managed = this.runtime.threads.filter(t => t.harnessId === id && !t.ephemeral).map(t => ({ harnessId: id, nativeSessionId: t.nativeSessionId, threadId: t.id, title: t.title || null, cwd: t.cwd, updatedAt: t.updatedAt || t.createdAt, running: this.runtime.execution.isRunning(t.id) }));
-    const native = await this.providers.listNative(id);
+    const native = await this.providers.listNative(id).catch(() => []);
     const seen = new Set(managed.map(r => r.nativeSessionId));
     return [...managed, ...native.filter(r => !seen.has(r.nativeSessionId)).map(r => ({ ...r, harnessId: id }))];
   }

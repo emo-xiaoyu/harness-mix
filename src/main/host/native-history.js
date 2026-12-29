@@ -39,7 +39,12 @@ async function listNative(harnessId) {
   if (harnessId === 'pi') return piRows(path.join(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi', 'agent'), 'sessions'));
   if (harnessId === 'claude') {
     const sdk = await import('@anthropic-ai/claude-agent-sdk');
-    return (await sdk.listSessions()).filter(s => path.isAbsolute(s.cwd || '')).map(s => ({ nativeSessionId: s.sessionId, title: s.customTitle || s.summary || null, cwd: s.cwd, updatedAt: s.lastModified, running: null }));
+    try {
+      return (await sdk.listSessions()).filter(s => path.isAbsolute(s.cwd || '')).map(s => ({ nativeSessionId: s.sessionId, title: s.customTitle || s.summary || null, cwd: s.cwd, updatedAt: s.lastModified, running: null }));
+    } catch (error) {
+      if (error && (error.code === 'ENOENT' || /ENOENT/i.test(String(error.message)))) return [];
+      throw error;
+    }
   }
   if (harnessId === 'codex') {
     const host = await CodexAppServer.acquire();

@@ -19,6 +19,7 @@ const { VerificationGates } = require('./verification-gates');
 const { UsageHistory } = require('./usage-history');
 const { HealthCenter } = require('./health');
 const { storageProjection } = require('./thread-storage');
+const { ThreadExecutionGuard, raceWithTimeout } = require('./thread-execution-guard');
 const { createWorkspace, inspectWorkspace, reviewWorkspace, applyWorkspace, removeWorkspace, discardWorkspace, pushWorkspace } = require('./collaboration-worktree');
 
 /**
@@ -43,22 +44,16 @@ class HostRuntime {
     this.reviewMonitors = new Map();
     this.reviewTasks = new Set();
     this.openings = new Map();
-    this.sending = new Set();
-    // threadId -> 在途 send 的票据：cancel 会提前放锁让新发送进入，
-    // 旧 send 退出时凭票据比对，避免其 finally 误删新发送的锁
-    this.sendTickets = new Map();
-    this.sendTicketSeq = 0;
-    // send 进行中被 cancel 的线程（threadId -> 被取消 send 的票据）：Turn 尚未开始或
-    // prompt 尚未投递时 abort 无从生效，由 #send 在 Turn 启动后/投递前据此结算取消，
-    // 避免用户看不见的僵尸运行；票据不匹配的陈旧登记属上一代发送，由 #send 入口清理
-    this.cancelRequests = new Map();
+    this.executionGuard = new ThreadExecutionGuard();
+    // Preserve direct collection handles for protocol/test callers while routing
+    // all state mutations through executionGuard.
+    this.sending = this.executionGuard.sending;
+    this.sendTickets = this.executionGuard.sendTickets;
+    this.cancelRequests = this.executionGuard.cancelRequests;
+    this.turnActivity = this.executionGuard.turnActivity;
     this.switching = new Set();
     // 同目录并发会话警告的去重记录：threadId -> 上次提醒时间
     this.concurrentCwdNotified = new Map();
-    // 卡死回合看门狗：记录运行中回合的最后事件时间。原生 Harness  wedge 时
-    // （如协作长轮询后进程不再产生任何事件），回合会永远转圈；超过阈值无事件
-    // 即按超时结算，让 UI 停转、审查快照收尾。等待用户审批的回合属合法静默。
-    this.turnActivity = new Map();
     this.nativeSubagentSync = new Map();
     this.describing = new Map();
     this.stuckTurnMs = stuckTurnMs;
@@ -137,6 +132,14 @@ class HostRuntime {
   }
 
   subscribe(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
+
+  emitRuntimeEvent(event) {
+    for (const listener of this.listeners) listener(event);
+  }
+
+  applyAdapterEvent(event) {
+    return this.#applyEvent(event);
+  }
 
   /** 各 Harness 原生目录探测（模型/思考档位/权限模式），结果缓存并去重并发探测 */
   async describe(harnessId) {
@@ -351,26 +354,9 @@ class HostRuntime {
   async send(threadId, text, { commandId, attachments, delegateOf, collaborationOf, isolated = false, turnPermissions } = {}) {
     // Reserve before opening a native session: two submissions can otherwise both
     // pass isRunning() while awaiting the same opening promise.
-    if (this.sending.has(threadId)) throw new Error('任务正在执行，请先停止或等待完成');
-    const ticket = ++this.sendTicketSeq;
-    this.sending.add(threadId);
-    this.sendTickets.set(threadId, ticket);
+    const ticket = this.executionGuard.acquire(threadId);
     try { return await this.#send(threadId, text, { commandId, attachments, delegateOf, collaborationOf, isolated, turnPermissions, ticket }); }
-    // cancel() 会提前放锁并让新发送进入：仅当票据仍归本次发送时才回收，否则
-    // 这里的 delete 会误删新发送的锁，使第三个发送与在途发送并发撞车
-    finally {
-      if (this.sendTickets.get(threadId) === ticket) {
-        this.sending.delete(threadId);
-        this.sendTickets.delete(threadId);
-      }
-      const cancelled = this.cancelRequests.get(threadId);
-      if (cancelled instanceof Set) {
-        cancelled.delete(ticket);
-        if (!cancelled.size) this.cancelRequests.delete(threadId);
-      } else if (cancelled === ticket) {
-        this.cancelRequests.delete(threadId);
-      }
-    }
+    finally { this.executionGuard.release(threadId, ticket); }
   }
 
   async #send(threadId, text, { commandId, attachments, delegateOf, collaborationOf, isolated, turnPermissions, ticket }) {
@@ -483,10 +469,7 @@ class HostRuntime {
     // 本代发送直接结算取消、不再投递。若取消后用户已重发且新回合已在运行，旧 send 不得
     // 改动 messages / verificationGates 或再 turnStarted——那会把孤儿用户消息楔入新回合
     // 或把新回合挤出 lastTurn；此时直接静默退出，把投影权交给新回合。
-    const cancelSet = this.cancelRequests.get(thread.id);
-    const cancelledBeforeTurn = cancelSet instanceof Set ? cancelSet.delete(ticket) : cancelSet === ticket;
-    if (cancelSet instanceof Set) { if (!cancelSet.size) this.cancelRequests.delete(thread.id); }
-    else if (cancelledBeforeTurn) this.cancelRequests.delete(thread.id);
+    const cancelledBeforeTurn = this.executionGuard.consumePreTurnCancellation(thread.id, ticket);
     if (cancelledBeforeTurn && this.execution.isRunning(thread.id)) {
       return;
     }
@@ -497,7 +480,7 @@ class HostRuntime {
     delete thread.errorKind;
     const turn = this.execution.turnStarted(thread, displayPrompt);
     if (cancelledBeforeTurn) this.#applyEvent({ threadId, event: { kind: 'completed', stopReason: 'cancelled' } });
-    this.turnActivity.set(thread.id, Date.now());
+    this.executionGuard.touchActivity(thread.id, Date.now());
     const message = thread.messages.at(-1);
     if (hasConcurrentTurn) message.concurrent = true;
     this.observer?.turnStarted(thread, this.core);
@@ -595,14 +578,7 @@ class HostRuntime {
     if (interrupt) this.collaboration.interruptOwners.add(threadId);
     // send 进行中（会话恢复 / prompt 尚未投递）时 abort 可能落空：按票据集合登记取消请求，
     // 由 #send 在投递前结算，连续取消不会覆盖上一代仍在等待的票据
-    if (this.sending.has(threadId)) {
-      const ticket = this.sendTickets.get(threadId);
-      if (ticket !== undefined) {
-        let set = this.cancelRequests.get(threadId);
-        if (!(set instanceof Set)) { set = new Set(); this.cancelRequests.set(threadId, set); }
-        set.add(ticket);
-      }
-    }
+    this.executionGuard.recordCancel(threadId);
     // If this thread is a collaboration child task, stop its job through the shared
     // settle path so the team graph (task/member status) is unwedged too — a bare
     // status write here previously left the team task in_progress forever.
@@ -614,20 +590,15 @@ class HostRuntime {
     // Record the user's cancellation immediately so UI and Core become idle without waiting on subtasks
     if (thread && this.execution.isRunning(thread.id)) this.#applyEvent({ threadId, event: { kind: 'completed', stopReason: 'cancelled' } });
     const cancelledTurnId = this.execution.lastTurn(threadId)?.id ?? null;
-    // 立即放锁让用户可以重发；同时作废旧 send 的票据，其 finally 不得误删新发送的锁
-    this.sending.delete(threadId);
-    this.sendTickets.delete(threadId);
+    this.executionGuard.unlock(threadId);
     // Cancel child collaboration tasks with a hard timeout to prevent child hangs
     try {
-      await Promise.race([
-        this.collaboration.cancelOwner(threadId, { interrupt }),
-        new Promise(r => setTimeout(r, 3_000)),
-      ]);
+      await raceWithTimeout(this.collaboration.cancelOwner(threadId, { interrupt }), 3_000);
     } catch {} finally { if (interrupt) this.collaboration.interruptOwners.delete(threadId); }
     const session = this.sessions.get(threadId);
-    const superseded = this.sending.has(threadId) || (this.execution.lastTurn(threadId)?.id ?? null) !== cancelledTurnId;
+    const superseded = this.executionGuard.isSending(threadId) || (this.execution.lastTurn(threadId)?.id ?? null) !== cancelledTurnId;
     if (session && !superseded) {
-      await Promise.race([session.adapter.cancel(session), new Promise(r => setTimeout(r, 2_000))]).catch(() => {});
+      await raceWithTimeout(session.adapter.cancel(session), 2_000).catch(() => {});
     }
     if (thread?.reviewPending) {
       thread.reviewPending = false;
@@ -1066,8 +1037,7 @@ class HostRuntime {
       clearTimeout(monitor.nudgeTimer);
       this.reviewMonitors.delete(threadId);
     }
-    this.turnActivity.delete(threadId);
-    this.cancelRequests.delete(threadId);
+    this.executionGuard.forget(threadId);
     this.threads = this.threads.filter((t) => t.id !== threadId);
     const session = this.sessions.get(threadId);
     if (session) { await session.adapter.close(session).catch(() => {}); this.sessions.delete(threadId); }
@@ -1222,17 +1192,17 @@ class HostRuntime {
     const now = Date.now();
     for (const thread of this.threads) {
       if (thread._storageStub) continue;
-      if (!this.execution.isRunning(thread.id)) { this.turnActivity.delete(thread.id); continue; }
+      if (!this.execution.isRunning(thread.id)) { this.executionGuard.clearActivity(thread.id); continue; }
       if (this.core.interactions?.pending(thread.id)?.length) continue;
       if (thread.pendingApprovals?.length) continue;
-      const last = this.turnActivity.get(thread.id) ?? this.execution.lastTurn(thread.id)?.createdAt ?? now;
+      const last = this.executionGuard.lastActivity(thread.id) ?? this.execution.lastTurn(thread.id)?.createdAt ?? now;
       if (now - last < this.stuckTurnMs) continue;
-      this.turnActivity.delete(thread.id);
+      this.executionGuard.clearActivity(thread.id);
       // 级联取消原生会话：仅结算 Turn 而不 abort，原生进程（死循环脚本/挂起的长连接）会
       // 常驻后台，下一次发送直接撞上原生侧的会话占用报错（如 Pi 的 already processing），
       // 该 Thread 永久无法恢复。fire-and-forget 不阻塞扫描；迟到事件由 execution.apply 忽略。
       const session = this.sessions.get(thread.id);
-      if (session) void Promise.race([session.adapter.cancel(session), new Promise(r => setTimeout(r, 2000))]).catch(() => {});
+      if (session) void raceWithTimeout(session.adapter.cancel(session), 2000).catch(() => {});
       this.#applyEvent({ threadId: thread.id, event: { kind: 'error', timestamp: now,
         message: `原生会话超过 ${Math.round(this.stuckTurnMs / 60000)} 分钟未产生任何事件，判定为卡死并已自动结算。如原生进程仍在运行，可手动取消或开启新回合。` } });
     }
@@ -1280,7 +1250,7 @@ class HostRuntime {
     }
     const { settled, ignored } = applied;
     if (ignored) return;
-    this.turnActivity.set(thread.id, event.timestamp);
+    this.executionGuard.touchActivity(thread.id, event.timestamp);
     // 用量中心：累计各 Harness 上报的 token/费用增量（基线去重，见 usage-history.js）
     if (event.kind === 'usage') this.usageHistory.record(thread, event.usage);
     // 文件编辑落盘后即时刷新审查快照（含协作 Lead 的聚合卡片），不等 3s 轮询
